@@ -96,6 +96,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initXRRoom } from '/shared/xr-room.js';
 import { createRoomBounds } from '/shared/room-bounds.js';
 import { createHotspots } from '/shared/room-hotspots.js';
+import { paintScreen } from '/shared/screen-cards.js';
 
 const loaderEl = document.getElementById('loader');
 const barEl = document.querySelector('#bar i');
@@ -389,6 +390,84 @@ function fixEasel(root) {
   }
 }
 
+/* The visitor's own work on the easel. The painting studio keeps a small
+   flattened copy of the latest painting on this device (see
+   app/natural-media-lab/easelThumbnail.ts); when there is one, it replaces
+   the storm-city canvas, set on paper inside the same frame. */
+const EASEL_KEY = 'plumbmonkey.easel.v1';
+let ownPainting = false;
+function hangOwnPainting(root) {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(EASEL_KEY) || 'null'); } catch (e) { saved = null; }
+  if (!saved || typeof saved.url !== 'string' || !saved.url.startsWith('data:image/')) return;
+  const canvas = root.getObjectByName('ART_Canvas');
+  const old = canvas && (canvas.material.map || canvas.material.emissiveMap);
+  if (!old || !old.image) return;
+  const img = new Image();
+  img.onload = () => {
+    const W = old.image.width || 1024, H = old.image.height || 1024;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#efe7d8';
+    g.fillRect(0, 0, W, H);
+    const k = Math.min(W * 0.94 / img.width, H * 0.94 / img.height);
+    const w = img.width * k, h = img.height * k;
+    g.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.flipY = old.flipY;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const m = canvas.material.clone();
+    m.map = tex;
+    m.emissiveMap = tex;
+    m.emissive = new THREE.Color(0xffffff);
+    m.emissiveIntensity = 0.55;        // lit like a painting, not a screen
+    m.needsUpdate = true;
+    canvas.material = m;
+    ownPainting = true;
+    if (hotspots) hotspots.setSub(targets.findIndex((t) => t.slug === 'Paint'), 'Your latest painting · keep going');
+  };
+  img.src = saved.url;
+}
+
+/* The drawing board is the door to the portfolio, but the sheet on it was a
+   blank sketch. It now carries a card that says what is behind it. */
+function dressBoard(root) {
+  const sheet = root.getObjectByName('ART_DeskSheet');
+  if (!sheet) return;
+  paintScreen(sheet, {
+    accent: '#f0c274', kicker: 'On the drawing board', title: 'PORTFOLIO', sub: 'Finished pieces',
+    body: ['Paintings, comics and sketches', 'made in the studio next door.'],
+    cta: 'Open the portfolio', titleScale: 0.15, glow: 0.9,
+  });
+}
+
+/* Candlelight: the chandelier and the sconces flicker, and now and then the
+   storm in the easel painting throws a flash of lightning into the room
+   (only while it is the storm painting, and never with reduced motion). */
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let flameMats = [], flash = 0, nextFlash = 6, life = 0;
+const base = { chandelier: chandelier.intensity, bounce: canvasBounce.intensity };
+function findFlames(root) {
+  flameMats = ['ART_ChandelierFlames', 'ART_SconceFlames'].map((n) => root.getObjectByName(n)).filter(Boolean)
+    .map((o) => { o.material = o.material.clone(); return { mat: o.material, base: o.material.emissiveIntensity }; });
+}
+function animateRoom(dt) {
+  if (reducedMotion) return;
+  life += dt;
+  const flicker = 1 + 0.06 * Math.sin(life * 11.3) + 0.04 * Math.sin(life * 17.9 + 1.3) + 0.03 * Math.sin(life * 5.1);
+  chandelier.intensity = base.chandelier * flicker;
+  flameMats.forEach((f, i) => { f.mat.emissiveIntensity = f.base * (1 + 0.08 * Math.sin(life * (12 + i * 3.7) + i)); });
+  if (!ownPainting) {
+    if (life > nextFlash) { flash = 1; nextFlash = life + 7 + Math.random() * 9; }
+    // two quick strikes, then fade
+    const strike = flash > 0.75 || (flash > 0.45 && flash < 0.6) ? flash : flash * 0.3;
+    canvasBounce.intensity = base.bounce * (1 + strike * 4);
+    flash = Math.max(0, flash - dt * 2.2);
+  }
+}
+
 /* Numbered pins and a list, so the three doors in this room are findable
    without sweeping the mouse over the furniture. The wall art is two framed
    canvases on opposite walls, so its pin sits on the first one rather than
@@ -424,7 +503,10 @@ gltfLoader.load('/artroom/artroom-web.glb',
     const n = wireTargets(gltf.scene);
     if (n !== 3) console.warn(`art room: wired ${n} targets, expected 3`);
     fixEasel(gltf.scene);
+    dressBoard(gltf.scene);
+    findFlames(gltf.scene);
     addHotspots(gltf.scene);
+    hangOwnPainting(gltf.scene);
 
     const cams = [];
     gltf.scene.traverse((o) => { if (o.isCamera) cams.push(o); });
@@ -451,6 +533,21 @@ gltfLoader.load('/artroom/artroom-web.glb',
         .applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
       camera.position.copy(pos);
       controls.target.copy(pos).addScaledVector(dir, 3.5);
+      // The authored easel camera sits so close that the top of the canvas is
+      // cut off. Aim at the canvas instead and stand back far enough for the
+      // whole frame to fit, keeping the camera's own direction of approach.
+      const frame = cam.name === 'ARTCAM_Easel' && root && root.getObjectByName('ART_CanvasFrame');
+      if (frame) {
+        const box = new THREE.Box3().setFromObject(frame);
+        const centre = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
+        const vfov = THREE.MathUtils.degToRad(camera.fov) / 2;
+        const hfov = Math.atan(Math.tan(vfov) * camera.aspect);
+        const dist = 1.12 * Math.max((size.y / 2) / Math.tan(vfov), (Math.max(size.x, size.z) / 2) / Math.tan(hfov));
+        const from = pos.clone().sub(centre).setY(0).normalize();
+        camera.position.copy(centre).addScaledVector(from, dist).setY(centre.y + 0.15);
+        controls.target.copy(centre);
+      }
       controls.update();
       viewsEl.querySelectorAll('button').forEach((b) =>
         b.setAttribute('aria-current', String(b === btn)));
@@ -522,7 +619,9 @@ addEventListener('resize', () => {
 });
 
 const tipPos = new THREE.Vector3();
+const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
+  animateRoom(Math.min(clock.getDelta(), 0.1));
   if (!xr.presenting) {
     controls.update();
     if (bounds) bounds.apply();

@@ -141,7 +141,7 @@ export function createHotspots({ camera, renderer, root, targets, title = 'In th
     // that is in plain view.
     const centre = bb.getCenter(new THREE.Vector3());
     const own = new Set(t.meshes || [t.anchor]);
-    return { t, pin, point, centre, own, dim: false };
+    return { t, pin, point, centre, own, dim: false, small: b.querySelector('small') };
   });
 
   const v = new THREE.Vector3();
@@ -186,5 +186,7 @@ export function createHotspots({ camera, renderer, root, targets, title = 'In th
   return {
     update,
     setVisible(on) { layer.style.display = panel.style.display = on ? '' : 'none'; },
+    // Change one entry's second line in the list (e.g. once a room knows more).
+    setSub(index, text) { const it = items[index]; if (it) it.small.textContent = text; },
   };
 }

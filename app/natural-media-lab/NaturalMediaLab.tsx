@@ -29,6 +29,7 @@ import { encodeComicPdf } from "./pdfEncoder";
 import { getComicTransformPatch } from "../../packages/art-room-core/src/comicLayout";
 import { boneWorld, getBoneEndpointEdit, poseRotation } from "../../packages/art-room-core/src/rig";
 import { loadRecovery, saveRecovery } from "./persistence";
+import { saveEaselThumbnail } from "./easelThumbnail";
 import { DEFAULT_EDITOR_ZOOM, PaperClientSpace, clampEditorZoom, clientPointToDocumentPoint, clientPointToPaperRatio, clientPointToPaperRatioInSpace, getCanvasViewportGeometry, getPaperBaseSize, paperRatioToClientPoint } from "./viewportMath";
 import { compositeCanvasLayers, createCanvasRasterSurface } from "./canvasRasterSurface";
 import styles from "./natural-media-lab.module.css";
@@ -353,7 +354,10 @@ export default function NaturalMediaLab() {
   useEffect(() => {
     if (!hydrated) return;
     const timer = window.setTimeout(() => {
-      createCurrentRasterRecovery().then((raster) => saveRecovery(document, liveDocument.working, raster)).then(() => setSaveState("Saved on this device"))
+      createCurrentRasterRecovery().then((raster) => saveRecovery(document, liveDocument.working, raster)).then(() => {
+        setSaveState("Saved on this device");
+        saveEaselThumbnail(composite(), document.name);   // the Art Room's easel shows the latest work
+      })
         .catch(() => setSaveState("Recovery save failed"));
     }, 500);
     return () => window.clearTimeout(timer);
