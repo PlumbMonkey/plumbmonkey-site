@@ -53,7 +53,7 @@ const POINTS_PER_SECOND = 5_000;       // generous; tighten per game if cheats a
 const POINTS_HEADSTART = 5_000;        // lets a very short run still post a score
 const MIN_RUN_MS = 3_000;
 const MAX_RUN_MS = 24 * 3600_000;
-const SUBMITS_PER_HOUR = 12;
+const SUBMITS_PER_HOUR = 40;            // every finished run is recorded now, not just top-10 ones
 const TOP_CACHE_MS = 10_000;
 
 const TRACK_KINDS = new Set(['view', 'click', 'finish']);
@@ -100,7 +100,8 @@ async function route(request, env, ctx, url, allowed) {
     const game = url.searchParams.get('game');
     if (game) {
       if (!GAMES.has(game)) return json({ ok: false, reason: 'bad-game' }, 400);
-      return json({ ok: true, game, top: await topFor(env, game) }, 200, { 'Cache-Control': 'public, max-age=10' });
+      const { top, runs, players } = await topFor(env, game);
+      return json({ ok: true, game, top, runs, players }, 200, { 'Cache-Control': 'public, max-age=10' });
     }
     return json({ ok: true, games: await topForAll(env) }, 200, { 'Cache-Control': 'public, max-age=15' });
   }
@@ -134,14 +135,25 @@ async function route(request, env, ctx, url, allowed) {
 // shared, so this is only a cheap guard against a burst of reads, not a store.
 const topCache = new Map();
 
+// Every run is stored, but a public board shows each player (initials) once,
+// at their best — otherwise one keen player fills all ten places and nobody
+// else ever appears. SQLite fills the bare created_at from the MAX(score) row.
+const BEST_PER_PLAYER = `SELECT game, initials, MAX(score) AS score, created_at
+                           FROM scores GROUP BY game, initials`;
+
 async function topFor(env, game) {
   const hit = topCache.get(game);
-  if (hit && Date.now() - hit.at < TOP_CACHE_MS) return hit.top;
-  const { results } = await env.DB.prepare(
-    'SELECT initials AS i, score AS s, created_at AS t FROM scores WHERE game = ? ORDER BY score DESC, created_at ASC LIMIT ?'
-  ).bind(game, TOP).all();
-  topCache.set(game, { at: Date.now(), top: results });
-  return results;
+  if (hit && Date.now() - hit.at < TOP_CACHE_MS) return hit;
+  const [{ results }, stats] = await Promise.all([
+    env.DB.prepare(
+      `SELECT initials AS i, MAX(score) AS s, created_at AS t FROM scores WHERE game = ?
+       GROUP BY initials ORDER BY s DESC, t ASC LIMIT ?`
+    ).bind(game, TOP).all(),
+    env.DB.prepare('SELECT COUNT(*) AS runs, COUNT(DISTINCT initials) AS players FROM scores WHERE game = ?').bind(game).first()
+  ]);
+  const entry = { at: Date.now(), top: results, runs: stats ? stats.runs : 0, players: stats ? stats.players : 0 };
+  topCache.set(game, entry);
+  return entry;
 }
 
 async function topForAll(env) {
@@ -149,7 +161,7 @@ async function topForAll(env) {
     `SELECT game, initials AS i, score AS s, created_at AS t FROM (
        SELECT game, initials, score, created_at,
               ROW_NUMBER() OVER (PARTITION BY game ORDER BY score DESC, created_at ASC) AS rn
-       FROM scores
+       FROM (${BEST_PER_PLAYER})
      ) WHERE rn <= ? ORDER BY game, rn`
   ).bind(TOP).all();
   const games = {};
@@ -214,10 +226,14 @@ async function submitScore(request, env) {
   }
 
   topCache.delete(game);
+  // Rank among players: how many other initials have a better best.
   const rankRow = await env.DB.prepare(
-    'SELECT COUNT(*) + 1 AS rank FROM scores WHERE game = ? AND (score > ? OR (score = ? AND created_at < ?))'
-  ).bind(game, score, score, now).first();
-  return json({ ok: true, rank: rankRow.rank, initials, top: await topFor(env, game) });
+    `SELECT COUNT(*) + 1 AS rank FROM (
+       SELECT MAX(score) AS best FROM scores WHERE game = ? AND initials != ? GROUP BY initials
+     ) WHERE best > ?`
+  ).bind(game, initials, score).first();
+  const { top, runs, players } = await topFor(env, game);
+  return json({ ok: true, rank: rankRow.rank, initials, top, runs, players });
 }
 
 function cleanInitials(raw) {
@@ -310,7 +326,13 @@ async function admin(request, env, url) {
     return locked(ADMIN_LOCK_MS);
   }
   if (row) await env.DB.prepare('DELETE FROM admin_failures WHERE hash = ?').bind(who).run();
-  const noStore = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' };
+  // The dashboard has a Delete button, so it must never load inside another
+  // site's frame (clickjacking), and it only ever runs its own inline script.
+  const noStore = {
+    'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex',
+    'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+  };
 
   if (request.method === 'GET' && url.pathname === '/admin') {
     return new Response(DASHBOARD_HTML, { headers: { 'Content-Type': 'text/html; charset=utf-8', ...noStore } });

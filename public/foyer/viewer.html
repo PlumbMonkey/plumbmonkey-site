@@ -385,6 +385,80 @@ renderer.domElement.addEventListener('touchend', (e) => {
   if (p && p !== hovered) { setHover(p); e.preventDefault(); }
 }, { passive: false });
 
+/* The chandelier hung exactly on the sightline from the entrance to the Arcade
+   arch: seen from CAM_Arrival, the arch's full height (y 3.6–6.0 at z −6)
+   projects onto y 3.6–4.2 at the chandelier's depth, which is its body and
+   lower ring. Lifting it a metre clears the arch and its name plate while it
+   still fills the top of the frame. The pieces are moved under a group rather
+   than nudged one by one, so any authored animation on them still applies.
+   (The entry film's last frame predates this; re-render arrival-frame.jpg to
+   make the handover exact again.) */
+const CHANDELIER_LIFT = 1.0;
+function liftChandelier(root) {
+  const hall = root.getObjectByName('Foyer');
+  if (!hall) return;
+  const parts = hall.children.filter((o) => /^Chand_/.test(o.name));
+  if (!parts.length) return;
+  const lift = new THREE.Group();
+  lift.name = 'ChandelierLift';
+  lift.position.y = CHANDELIER_LIFT;
+  hall.add(lift);
+  parts.forEach((o) => lift.add(o));            // local transforms kept, parent lifted
+  chandelier.position.y += CHANDELIER_LIFT;     // and its light with it
+}
+
+/* The tall left window looked into the void behind the wall, where the
+   Workshop portal's glow box (PRT_P07_Room, the mint arch on the gallery) sits
+   right beside it — its end even overlapped the first column of panes. At an
+   angle that box showed through the glass as a flat green slab against the sky.
+
+   Two parts: the box is trimmed back so it ends short of the window opening,
+   and the window gets an invisible "light well" — two depth-only planes either
+   side of the opening. They are drawn after the moon backdrop and before
+   everything else, so any ray through the glass that would reach a neighbouring
+   portal box stops on them and keeps the sky already drawn behind. Seen from
+   inside a portal, the box's own walls are nearer, so the portals are
+   unaffected. */
+const WINDOW_Z = [0.70, 3.30];                  // the opening, from Win_Glass
+function sealWindowWell(root) {
+  const hall = root.getObjectByName('Foyer');
+  const sky = root.getObjectByName('Foy_Backdrop');
+  if (!hall || !sky) return;
+
+  const box = root.getObjectByName('PRT_P07_Room');
+  if (box) {
+    box.updateWorldMatrix(true, false);
+    box.geometry.computeBoundingBox();
+    const bb = box.geometry.boundingBox.clone().applyMatrix4(box.matrixWorld);
+    const end = WINDOW_Z[0] - 0.08;
+    if (bb.max.z > end) {
+      const m = box.matrixWorld, inv = m.clone().invert();
+      const pos = box.geometry.attributes.position, v = new THREE.Vector3();
+      const k = (end - bb.min.z) / (bb.max.z - bb.min.z);
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(m);
+        v.z = bb.min.z + (v.z - bb.min.z) * k;
+        v.applyMatrix4(inv);
+        pos.setXYZ(i, v.x, v.y, v.z);
+      }
+      pos.needsUpdate = true;
+      box.geometry.computeBoundingBox();
+      box.geometry.computeBoundingSphere();
+    }
+  }
+
+  sky.renderOrder = -2;
+  const mask = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+  for (const z of [WINDOW_Z[0] - 0.04, WINDOW_Z[1] + 0.04]) {
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 14), mask);
+    plane.name = 'WindowWell';
+    plane.position.set(-4.79 - 1.6, 5, z);       // from just outside the wall to the backdrop
+    plane.renderOrder = -1;
+    plane.raycast = () => {};                    // never a click target
+    hall.add(plane);
+  }
+}
+
 let mixer = null;
 const clock = new THREE.Clock();
 
@@ -402,6 +476,9 @@ gltfLoader.load('/foyer/foyer-web.glb',
 
     const n = wirePortals(gltf.scene);
     if (!n) console.warn('foyer: no portal arches matched PRT_P##_Room');
+
+    liftChandelier(gltf.scene);
+    sealWindowWell(gltf.scene);
 
     if (gltf.animations && gltf.animations.length) {
       mixer = new THREE.AnimationMixer(gltf.scene);

@@ -77,7 +77,7 @@
 <nav id="views" hidden aria-label="Viewpoints"></nav>
 <div id="tip" aria-hidden="true"></div>
 <a id="tool" href="/visual/index.html" target="_top">Open the live visualiser</a>
-<div id="hint">drag to look · scroll to zoom · click a console screen to open it</div>
+<div id="hint">drag to look · scroll to zoom · click a numbered console screen, or pick from the list</div>
 
 <script type="importmap">
 {
@@ -95,6 +95,8 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initXRRoom } from '/shared/xr-room.js';
 import { createRoomBounds } from '/shared/room-bounds.js';
+import { overlayScreen, art } from '/shared/screen-cards.js';
+import { createHotspots } from '/shared/room-hotspots.js';
 
 const loaderEl = document.getElementById('loader');
 const barEl = document.querySelector('#bar i');
@@ -309,6 +311,49 @@ renderer.domElement.addEventListener('touchend', (e) => {
   if (hit && hit !== hovered) { setHover(hit); e.preventDefault(); }
 }, { passive: false });
 
+/* The console's three screens are plain emissive boxes with no UVs, so from
+   the rotunda they read as three blank pastel panels with nothing to say they
+   could be clicked, or what they led to. Each now carries a card laid over its
+   glass: what is behind it, and a button-shaped call to action. The centre one
+   is this room's own app, so it is the biggest promise. */
+const CARDS = {
+  Visual: { accent: '#79fffd', kicker: 'This room’s app', title: 'LUMINARIUM', sub: 'Live visuals for your music',
+            body: ['Play a track and watch it come alive:', '15 visual modes, then record and export video.'],
+            art: art.wave('sine'), cta: 'Open the visualiser', titleScale: 0.13 },
+  Music: { accent: '#ff88df', kicker: 'Next door', title: 'MUSIC ROOM', sub: 'Make a song first',
+           body: ['Drum machines, synths and a', 'song arranger: make the track to light up.'],
+           art: art.steps(3, 5), cta: 'Make music', titleScale: 0.13 },
+  Studio: { accent: '#99ff9e', kicker: 'Instruments & downloads', title: 'THE STUDIO', sub: 'SY-2, DM-2 and downloads',
+            body: ['The full-page instruments, saved projects', 'and the desktop downloads.'],
+            art: art.keys(), cta: 'Open the studio', titleScale: 0.13 },
+};
+const ORDER_TARGETS = ['Visual', 'Music', 'Studio'];
+let hotspots = null;
+
+function dressConsole(root) {
+  for (const t of targets) {
+    const spec = CARDS[t.slug];
+    if (!spec) continue;
+    t.accent = spec.accent;
+    t.sub = spec.sub;
+    const screen = t.glows.find((m) => /Screen/.test(m.name));
+    if (screen) overlayScreen(screen, { ...spec, glow: 1.0 }, new THREE.Vector3(0, 0, 1));
+  }
+  const list = ORDER_TARGETS.map((slug) => targets.find((t) => t.slug === slug)).filter(Boolean);
+  hotspots = createHotspots({
+    camera, renderer, root,
+    title: 'On the console',
+    hint: 'The Luminarium turns music into light. Start with the centre screen.',
+    targets: list.map((t) => ({
+      label: { Visual: 'Visualiser', Music: 'Music Room', Studio: 'The Studio' }[t.slug] || t.label,
+      sub: t.sub, accent: t.accent, live: t.live,
+      meshes: t.glows.filter((m) => /Screen/.test(m.name)),
+      lift: 0.12,
+      open: () => leaveTo(t.href),
+    })),
+  });
+}
+
 gltfLoader.load('/luminarium/luminarium-web.glb',
   (gltf) => {
     scene.add(gltf.scene);
@@ -324,6 +369,7 @@ gltfLoader.load('/luminarium/luminarium-web.glb',
 
     const n = wireTargets(gltf.scene);
     if (n !== 3) console.warn(`luminarium: wired ${n} targets, expected 3`);
+    dressConsole(gltf.scene);
 
     const cams = [];
     gltf.scene.traverse((o) => { if (o.isCamera) cams.push(o); });
@@ -431,6 +477,11 @@ renderer.setAnimationLoop(() => {
   if (pendingPointer && !xr.presenting) {
     setHover(pick(pendingPointer[0], pendingPointer[1]));
     pendingPointer = null;
+  }
+
+  if (hotspots) {
+    hotspots.setVisible(!xr.presenting);
+    if (!xr.presenting) hotspots.update();
   }
 
   if (hovered && !xr.presenting) {

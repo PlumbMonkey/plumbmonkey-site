@@ -77,7 +77,7 @@
 <nav id="views" hidden aria-label="Viewpoints"></nav>
 <div id="tip" aria-hidden="true"></div>
 <a id="tool" href="/natural-media-lab" target="_top">Open the painting studio</a>
-<div id="hint">drag to look · scroll to zoom · click the canvas or the board</div>
+<div id="hint">drag to look · scroll to zoom · click a numbered item, or pick from the list</div>
 
 <script type="importmap">
 {
@@ -95,6 +95,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initXRRoom } from '/shared/xr-room.js';
 import { createRoomBounds } from '/shared/room-bounds.js';
+import { createHotspots } from '/shared/room-hotspots.js';
 
 const loaderEl = document.getElementById('loader');
 const barEl = document.querySelector('#bar i');
@@ -187,11 +188,16 @@ boardGlow.position.set(-2.95, 1.35, 1.95);
 scene.add(boardGlow);
 
 // The bench: a warm wash down the marble, plus the Tiffany lamp on it.
-const bench = new THREE.PointLight(0xffb877, 7, 14, 2);
-bench.position.set(4.65, 2.30, 0.4);
+// Both used to sit inside the shelving on the +X wall: the wash at x 4.65
+// and the lamp's glow at x 4.94, behind the lamp itself (its shade spans
+// x 4.17–4.75), so the jars lit up from within and the lamp cast nothing on
+// the bench. The wash now hangs out over the marble and the glow sits under
+// the shade, where a lamp's light comes from.
+const bench = new THREE.PointLight(0xffb877, 6.3, 14, 2);
+bench.position.set(3.85, 2.70, 0.2);
 scene.add(bench);
 const tiffany = new THREE.PointLight(0xff9a4e, 3.2, 6, 2);
-tiffany.position.set(4.94, 1.55, -1.05);
+tiffany.position.set(4.46, 1.40, -1.05);
 scene.add(tiffany);
 
 // The canvas throws its own light back into the room.
@@ -323,6 +329,87 @@ renderer.domElement.addEventListener('touchend', (e) => {
   if (hit && hit !== hovered) { setHover(hit); e.preventDefault(); }
 }, { passive: false });
 
+/* The easel, set up properly.
+   The canvas leaned back about 7° while the easel's mast leans far less, so
+   the mast, the top clamp and the crossbar came through the face of the
+   painting by up to 16 cm. The canvas and its frame now pivot on their bottom
+   edge, which rests on the easel's ledge: slid 7 cm forward (the ledge runs to
+   z −0.36, so it still sits on it) and stood up to ~2.9°, which clears every
+   part of the easel behind it.
+
+   The brush hung in mid-air half a metre in front of the canvas, trailing a
+   "magic" ribbon (ART_Wisp) that never reached the painting, so it read as
+   debris rather than as a spell. The ribbon is gone and the brush rests on
+   the ledge under the painting, the way a painter leaves one. */
+const EASEL = { pivot: [-0.35, 1.10, -0.46], slide: 0.07, standUp: (7.0 - 2.86) * Math.PI / 180,
+                brushAt: [-0.30, 1.125, -0.37] };
+function fixEasel(root) {
+  const canvas = root.getObjectByName('ART_Canvas');
+  const frame = root.getObjectByName('ART_CanvasFrame');
+  if (canvas && frame && canvas.parent) {
+    const pivot = new THREE.Group();
+    pivot.name = 'ART_CanvasPivot';
+    pivot.position.fromArray(EASEL.pivot);
+    canvas.parent.add(pivot);
+    pivot.updateMatrixWorld(true);
+    pivot.attach(canvas);                        // attach keeps the world pose
+    pivot.attach(frame);
+    pivot.position.z += EASEL.slide;
+    pivot.rotation.x = EASEL.standUp;
+  }
+
+  const wisp = root.getObjectByName('ART_Wisp');
+  if (wisp) wisp.visible = false;
+
+  const brush = root.getObjectByName('ART_Brush');
+  const ferrule = root.getObjectByName('ART_BrushFerrule');
+  if (brush && ferrule) {
+    // Its long axis, from the two vertices furthest apart.
+    const pts = [];
+    for (const m of [brush, ferrule]) {
+      m.updateWorldMatrix(true, false);
+      const pos = m.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) pts.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld));
+    }
+    let a = pts[0], b = pts[0], far = 0;
+    for (const p of pts) for (const q of pts) {
+      const d = p.distanceToSquared(q);
+      if (d > far) { far = d; a = p; b = q; }
+    }
+    const holder = new THREE.Group();
+    holder.name = 'ART_BrushRest';
+    holder.position.copy(a).add(b).multiplyScalar(0.5);
+    brush.parent.add(holder);
+    holder.updateMatrixWorld(true);
+    holder.attach(brush);
+    holder.attach(ferrule);
+    const along = b.clone().sub(a).normalize();
+    holder.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(along, new THREE.Vector3(1, 0, 0.12).normalize()));
+    holder.position.fromArray(EASEL.brushAt);
+  }
+}
+
+/* Numbered pins and a list, so the three doors in this room are findable
+   without sweeping the mouse over the furniture. The wall art is two framed
+   canvases on opposite walls, so its pin sits on the first one rather than
+   at their midpoint in the middle of the room. */
+let hotspots = null;
+function addHotspots(root) {
+  const SUB = { Paint: 'Paint in your browser', Portfolio: 'Finished pieces', Gallery: 'Walk the gallery' };
+  const NAME = { Paint: 'Painting studio', Portfolio: 'Portfolio', Gallery: 'The Gallery' };
+  const ACCENT = { Paint: '#c7a2ff', Portfolio: '#f0c274', Gallery: '#7fd8ff' };
+  hotspots = createHotspots({
+    camera, renderer, root,
+    title: 'In the Art Room',
+    hint: 'Click the canvas to start painting.',
+    targets: targets.map((t) => ({
+      label: NAME[t.slug] || t.label, sub: SUB[t.slug], accent: ACCENT[t.slug], live: t.live,
+      meshes: t.slug === 'Gallery' ? t.glows.slice(0, 1) : t.glows,
+      open: () => leaveTo(t.href),
+    })),
+  });
+}
+
 gltfLoader.load('/artroom/artroom-web.glb',
   (gltf) => {
     scene.add(gltf.scene);
@@ -336,6 +423,8 @@ gltfLoader.load('/artroom/artroom-web.glb',
 
     const n = wireTargets(gltf.scene);
     if (n !== 3) console.warn(`art room: wired ${n} targets, expected 3`);
+    fixEasel(gltf.scene);
+    addHotspots(gltf.scene);
 
     const cams = [];
     gltf.scene.traverse((o) => { if (o.isCamera) cams.push(o); });
@@ -443,6 +532,11 @@ renderer.setAnimationLoop(() => {
   if (pendingPointer && !xr.presenting) {
     setHover(pick(pendingPointer[0], pendingPointer[1]));
     pendingPointer = null;
+  }
+
+  if (hotspots) {
+    hotspots.setVisible(!xr.presenting);
+    if (!xr.presenting) hotspots.update();
   }
 
   if (hovered && !xr.presenting) {

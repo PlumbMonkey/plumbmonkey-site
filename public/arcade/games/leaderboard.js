@@ -2,13 +2,15 @@
 // SPECTRAL MANOR ARCADE — shared leaderboard + attract mode
 // Loaded by every game (before its game.js) and by the hub.
 // Scores go to the global top 10 kept by workers/plumbmonkey-api, reached
-// through /shared/track.js (injected below). Every board is global only: a
-// player's own scores are never kept or shown, so everyone sees the same
-// boards. localStorage holds just the last-seen global board, so a game-over
-// screen can draw instantly before the live one arrives.
+// through /shared/track.js (injected below). Every finished run is sent and
+// stored; a public board shows each player (initials) once, at their best, so
+// one keen player cannot fill all ten places. localStorage holds the last-seen
+// global board (so a game-over screen draws instantly) and the player's last
+// initials (so signing the board is one keypress).
 // ============================================================
 (function () {
   const GLOBAL_PREFIX = 'spectralArcade.global.';  // last-seen copy of the global board
+  const INITIALS_KEY = 'spectralArcade.initials';  // the player's last initials
   const SHOW = 10;  // shown per game — the public top 10
   const STALE_MS = 10000;
 
@@ -103,8 +105,12 @@
 
   function submitGlobal(slug, initials, score) {
     if (!slugs.has(slug)) return;
-    // Show the new entry straight away; the Worker's answer replaces it.
-    const board = (readGlobal(slug) || []).concat([{ i: initials, s: score }]);
+    // Show the new entry straight away; the Worker's answer replaces it. One
+    // row per player, at their best, the same way the Worker builds a board.
+    const board = (readGlobal(slug) || []).slice();
+    const mine = board.findIndex(r => r.i === initials);
+    if (mine < 0) board.push({ i: initials, s: score });
+    else if (score > board[mine].s) board[mine] = { i: initials, s: score };
     board.sort((x, y) => y.s - x.s);
     globalTop[slug] = board.slice(0, SHOW);
     refreshBoards(slug);
@@ -124,16 +130,23 @@
   // The global board as last seen; empty until one has been fetched.
   function get(slug) { return readGlobal(slug) || []; }
 
-  function qualifies(slug, score) {
+  // Whether this score would appear on the public top 10.
+  function qualifies(slug, score, initials) {
     if (!score || score <= 0) return false;
     const a = get(slug);
+    const mine = initials && a.find(r => r.i === initials);
+    if (mine) return score > mine.s;
     if (a.length < SHOW) return true;
     return score > a[a.length - 1].s;
+  }
+  function lastInitials() {
+    try { const v = localStorage.getItem(INITIALS_KEY) || ''; return /^[A-Z]{3}$/.test(v) ? v : ''; } catch (e) { return ''; }
   }
 
   function add(slug, initials, score) {
     initials = (initials || 'AAA').slice(0, 3).toUpperCase();
     score = Math.round(score);
+    if (/^[A-Z]{3}$/.test(initials)) { try { localStorage.setItem(INITIALS_KEY, initials); } catch (e) {} }
     if (!attract) submitGlobal(slug, initials, score);
     return get(slug);
   }
@@ -211,13 +224,17 @@
 
   function promptInitials(slug, score, done) {
     injectStyle();
-    const chars = ['A', 'A', 'A'];
+    const remembered = lastInitials();
+    const chars = (remembered || 'AAA').split('');
     let cur = 0;
+    const top10 = qualifies(slug, score, remembered);
     const modal = document.createElement('div');
     modal.className = 'sm-lb-modal';
     modal.innerHTML = `
-      <h2>NEW HIGH SCORE!</h2>
-      <div class="sm-sub">Score ${Math.round(score).toLocaleString()} — you made the top 10! Enter your initials</div>
+      <h2>${top10 ? 'NEW HIGH SCORE!' : 'SIGN THE BOARD'}</h2>
+      <div class="sm-sub">Score ${Math.round(score).toLocaleString()} — ${top10
+        ? 'you made the global top 10!'
+        : 'every run is recorded on the global board.'} ${remembered ? 'Press Enter to sign as ' + remembered + ', or change your initials' : 'Enter your initials'}</div>
       <div class="sm-slots"></div>
       <div class="sm-hint">Type A–Z · ← → move · ↑ ↓ change · Enter to submit<br>Gamepad: stick/D-pad to pick · A to submit · B to clear</div>
       <button class="sm-submit">SUBMIT</button>
@@ -338,11 +355,13 @@
     // Initials entry is DOM-only and cannot be seen on the canvas presented
     // inside WebXR. Bank a headset score and continue to the game-over screen.
     if (typeof ArcadeVR !== 'undefined' && ArcadeVR.active) {
-      if (qualifies(slug, score)) add(slug, 'VR', score);
+      if (!attract && score > 0) add(slug, lastInitials() || 'VRP', score);
       if (done) done();
       return;
     }
-    if (attract || !qualifies(slug, score)) { if (done) done(); return; }
+    // Every scoring run is recorded, not just top-10 ones, so the global board
+    // holds everyone who played; the prompt says which case this is.
+    if (attract || !(score > 0)) { if (done) done(); return; }
     promptInitials(slug, score, done);
   }
 

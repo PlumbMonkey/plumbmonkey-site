@@ -46,6 +46,9 @@ const TOUR = [
   ["Create comics", "Turn on Comic creator for panels, lettering, independent page art, page masters, and multi-page books."],
   ["Publish locally", "Export artwork, GIF animation, print-ready pages, or a complete PDF without uploading your work."],
 ] as const;
+// A document's name comes from whatever .nml file was opened, so it must be
+// escaped before going into the print popup, which shares this page's origin.
+const escapeHtml = (text: string) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 const clone = (value: NaturalMediaDocument): NaturalMediaDocument => JSON.parse(JSON.stringify(value));
 const loadCanvasImage = (sourceUrl: string) => new Promise<HTMLImageElement | null>((resolve) => {
   if (!sourceUrl) return resolve(null);
@@ -936,13 +939,13 @@ export default function NaturalMediaLab() {
     const output = await renderComicPage(document, page, { activeCanvas: (layerId) => canvasRefs.current.get(layerId) });
     const dataUrl = output.toDataURL("image/png"), popup = window.open("", "_blank");
     if (!popup) { alert("Allow pop-ups to open the print-ready page."); return; }
-    popup.document.write(`<title>${document.name} — print page</title><style>@page{margin:0}html,body{margin:0;background:#fff}img{display:block;width:100%;height:auto}</style><img src="${dataUrl}" onload="print()">`); popup.document.close();
+    popup.document.write(`<title>${escapeHtml(document.name)} — print page</title><style>@page{margin:0}html,body{margin:0;background:#fff}img{display:block;width:100%;height:auto}</style><img src="${dataUrl}" onload="print()">`); popup.document.close();
   };
   const printComicBook = async () => {
     const pages = pagesWithActiveComicState(document);
     const images = await Promise.all(pages.map(async (page) => (await renderComicPage(document, page, { activeCanvas: (layerId) => canvasRefs.current.get(layerId) })).toDataURL("image/jpeg", .94)));
     const popup = window.open("", "_blank"); if (!popup) { alert("Allow pop-ups to open the print-ready book."); return; }
-    popup.document.write(`<title>${document.name} — comic book</title><style>@page{margin:0}html,body{margin:0}.page{break-after:page}.page:last-child{break-after:auto}img{display:block;width:100%;height:auto}</style>${images.map((url, index) => `<div class="page"><img src="${url}" alt="Page ${index + 1}"></div>`).join("")}<script>Promise.all([...document.images].map(i=>i.complete?Promise.resolve():new Promise(r=>i.onload=r))).then(()=>print())</script>`); popup.document.close();
+    popup.document.write(`<title>${escapeHtml(document.name)} — comic book</title><style>@page{margin:0}html,body{margin:0}.page{break-after:page}.page:last-child{break-after:auto}img{display:block;width:100%;height:auto}</style>${images.map((url, index) => `<div class="page"><img src="${url}" alt="Page ${index + 1}"></div>`).join("")}<script>Promise.all([...document.images].map(i=>i.complete?Promise.resolve():new Promise(r=>i.onload=r))).then(()=>print())</script>`); popup.document.close();
   };
   const exportComicPdf = async () => {
     if (exportJob.running) return;
