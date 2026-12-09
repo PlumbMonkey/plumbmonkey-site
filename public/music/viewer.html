@@ -82,7 +82,7 @@
 <nav id="views" hidden aria-label="Viewpoints"></nav>
 <div id="tip" aria-hidden="true"></div>
 <a id="studio" href="/music/studio" target="_top">The sandbox &amp; downloads</a>
-<div id="hint">drag to look · scroll to zoom · click a screen to open it</div>
+<div id="hint">drag to look · scroll to zoom · click a numbered screen, or pick from the list</div>
 
 <script type="importmap">
 {
@@ -100,6 +100,8 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initXRRoom } from '/shared/xr-room.js';
 import { createRoomBounds } from '/shared/room-bounds.js';
+import { paintScreen, art } from '/shared/screen-cards.js';
+import { createHotspots } from '/shared/room-hotspots.js';
 
 const loaderEl = document.getElementById('loader');
 const barEl = document.querySelector('#bar i');
@@ -306,6 +308,62 @@ renderer.domElement.addEventListener('touchend', (e) => {
   if (hit && hit !== hovered) { setHover(hit); e.preventDefault(); }
 }, { passive: false });
 
+/* What each screen is for, said on the screen itself.
+   The baked textures showed miniature UI — busy, blurry from across the room,
+   and silent about which instrument was which or how they fit together. Each
+   screen now names its instrument, says what it does, and the Song View says
+   how the pieces join up. Kept honest about the wiring: today only DM-1 saves
+   beats into the Song View's clip library (its "→ Song" button). */
+const SCREENS = {
+  DM1: { accent: '#ff7ad9', kicker: 'Drum machine', title: 'DM-1', sub: 'Beats → Song View',
+         body: ['Program a 16-step beat.', 'Press “→ Song” to send it to the Song View.'],
+         art: art.steps(4, 3), cta: 'Make a beat' },
+  DM2: { accent: '#ff9ad0', kicker: 'Drum machine', title: 'DM-2', sub: 'A second kit',
+         body: ['A different kit and sequencer.', 'Save or download your pattern.'],
+         art: art.steps(3, 11), cta: 'Make a beat' },
+  SY1: { accent: '#7fd8ff', kicker: 'Synthesizer', title: 'SY-1', sub: 'Design a sound',
+         body: ['Shape a sound, play it from your keys', 'or a MIDI controller, then download it.'],
+         art: art.wave('saw'), cta: 'Play the synth' },
+  SY2: { accent: '#9fe7ff', kicker: 'Polyphonic synth', title: 'SY-2', sub: 'Chords & pads',
+         body: ['Play chords and pads, several notes', 'at once. Save or download your take.'],
+         art: art.keys(), cta: 'Play the synth' },
+  SongView: { accent: '#c9a4ff', kicker: 'Arrange · Mix · Export', title: 'SONG VIEW', sub: 'Arrange your clips',
+              titleScale: 0.13, bodyScale: 0.05,
+              body: ['Beats you send from DM-1 land in the clip library.',
+                     'Drag them onto the timeline, add vocals, then export WAV or MIDI.'],
+              art: art.flow(['1  Beat on DM-1', '2  → Song', '3  Arrange here', '4  Export']),
+              cta: 'Open the Song View' },
+};
+
+function dressScreens(root) {
+  for (const t of targets) {
+    const spec = SCREENS[t.slug];
+    if (!spec) continue;
+    t.accent = spec.accent;
+    t.sub = spec.sub;
+    t.glow.material = paintScreen(t.glow, { ...spec, glow: 1.15 });
+    t.base = t.glow.material.emissiveIntensity;
+  }
+  const exp = targets.find((t) => t.slug === 'ExportSong');
+  if (exp) { exp.accent = '#c9a4ff'; exp.sub = 'Download your song'; }
+
+  // Pins and the list, in the order a song gets made.
+  const order = ['DM1', 'DM2', 'SY1', 'SY2', 'SongView', 'ExportSong'];
+  const list = order.map((slug) => targets.find((t) => t.slug === slug)).filter(Boolean);
+  hotspots = createHotspots({
+    camera, renderer, root,
+    title: 'Instruments in this room',
+    hint: 'Make parts on the consoles, arrange them on the big screen.',
+    targets: list.map((t) => ({
+      label: t.label.replace(/ (Rhythm Machine|Synthesizer|Polyphonic Synthesizer)$/, ''),
+      sub: t.sub, accent: t.accent, live: t.live,
+      meshes: [...byMesh.entries()].filter(([, v]) => v === t).map(([m]) => m),
+      open: () => leaveTo(t.href),
+    })),
+  });
+}
+let hotspots = null;
+
 let mixer = null;
 const clock = new THREE.Clock();
 
@@ -322,6 +380,7 @@ gltfLoader.load('/music/music-web.glb',
 
     const n = wireTargets(gltf.scene);
     if (n !== 6) console.warn(`music room: wired ${n} targets, expected 6`);
+    dressScreens(gltf.scene);
 
     if (gltf.animations && gltf.animations.length) {
       mixer = new THREE.AnimationMixer(gltf.scene);
@@ -442,6 +501,11 @@ renderer.setAnimationLoop(() => {
   if (pendingPointer && !xr.presenting) {
     setHover(pick(pendingPointer[0], pendingPointer[1]));
     pendingPointer = null;
+  }
+
+  if (hotspots) {
+    hotspots.setVisible(!xr.presenting);
+    if (!xr.presenting) hotspots.update();
   }
 
   if (hovered && !xr.presenting) {

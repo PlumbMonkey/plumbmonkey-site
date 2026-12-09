@@ -47,11 +47,16 @@ export default function ArcadeRoom() {
   const lastFetch = useRef(0);
 
   function show(next: Record<string, Entry[]>) {
+    // One champion per game. Ranking every score by raw points let the game
+    // with the biggest numbers take the whole list.
     const all: HofRow[] = [];
-    GAMES.forEach((g) => (next[g.slug] || []).forEach((e) => all.push({ ...e, game: g.title })));
-    all.sort((x, y) => y.s - x.s);
+    GAMES.forEach((g) => {
+      const best = (next[g.slug] || [])[0];
+      if (best) all.push({ ...best, game: g.title });
+    });
+    all.sort((x, y) => x.game.localeCompare(y.game));
     setBoards(next);
-    setHof(all.slice(0, TOP));
+    setHof(all);
   }
 
   function refresh() {
@@ -178,14 +183,14 @@ export default function ArcadeRoom() {
       {/* combined Hall of Fame */}
       <section className="sm-hof">
         <h2>Hall of Fame</h2>
-        <p className="sm-hof-sub">Top 10 scores from players everywhere, across the whole arcade</p>
+        <p className="sm-hof-sub">The reigning champion of every cabinet. Every run is recorded; each board shows a player once, at their best.</p>
         {hof.length === 0 ? (
           <div className="sm-hof-empty">No scores yet — set the first record!</div>
         ) : (
           <ol className="sm-hof-list">
             {hof.map((e, i) => (
               <li key={i}>
-                <span className="sm-hof-rank">{i + 1}</span>
+                <span className="sm-hof-rank">♛</span>
                 <span className="sm-hof-who">{e.i}</span>
                 <span className="sm-hof-score">{e.s.toLocaleString()}</span>
                 <span className="sm-hof-game">{e.game}</span>
