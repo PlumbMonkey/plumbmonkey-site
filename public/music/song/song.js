@@ -14,7 +14,7 @@ const LANES = [
   { id: 'bass', el: 'laneBass', label: 'Bass', kind: 'synth' },
   { id: 'chords', el: 'laneChords', label: 'Chords', kind: 'synth' },
   { id: 'melody', el: 'laneMelody', label: 'Melody', kind: 'synth' },
-  { id: 'vocal', el: 'laneVocal', label: 'Vocals', kind: 'vocal' }
+  { id: 'vocal', el: 'laneVocal', label: 'Vocals & audio', kind: 'vocal' }
 ];
 
 let doc = SongStore.load();
@@ -27,29 +27,7 @@ let audioCtx = null, master = null;
 const liveFx = {};            // clipId -> fx chain on the live context
 const vocalBuffers = {};
 
-const RecordingStore = (() => {
-  const open = () => new Promise((resolve, reject) => {
-    const request = indexedDB.open('ghost-circuit-song-audio', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('recordings');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  const access = async (mode, action) => {
-    const db = await open();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('recordings', mode);
-      const req = action(tx.objectStore('recordings'));
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-      tx.oncomplete = () => db.close();
-    });
-  };
-  return {
-    put: (id, blob) => access('readwrite', store => store.put(blob, id)),
-    get: id => access('readonly', store => store.get(id)),
-    remove: id => access('readwrite', store => store.delete(id))
-  };
-})();
+const RecordingStore = SongStore.AudioStore;
 
 function initAudio() {
   if (!audioCtx) {
@@ -752,12 +730,40 @@ window.addEventListener('DOMContentLoaded', () => {
     resizeTimer = setTimeout(renderTimeline, 120);
   });
 
-  // Clips pushed from another tab (drum machine / synth) show up on focus
-  window.addEventListener('focus', () => {
+  // Clips pushed from another tab (any instrument) show up straight away.
+  const refreshClips = () => {
     const fresh = SongStore.load();
-    if (fresh.clips.length !== doc.clips.length) {
+    const ids = c => c.map(x => x.id).join();
+    if (ids(fresh.clips) !== ids(doc.clips)) {
+      const known = new Set(doc.clips.map(c => c.id));
       doc.clips = fresh.clips;
       render();
+      const added = fresh.clips.filter(c => !known.has(c.id));
+      if (added.length) flash('New clip: ' + added[added.length - 1].name);
+    }
+  };
+  window.addEventListener('focus', refreshClips);
+  window.addEventListener('storage', e => { if (e.key === SongStore.KEY) refreshClips(); });
+
+  // Import a WAV/MP3/… (audio lane) or a MIDI file (riff) exported anywhere.
+  const fileInput = document.getElementById('importFile');
+  document.getElementById('importBtn').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const files = [...fileInput.files];
+    fileInput.value = '';
+    for (const file of files) {
+      try {
+        const clip = await SongStore.importFile(file, file.name);
+        doc.clips.push(clip);
+        persist();
+        render();
+        flash('Imported “' + clip.name + '” — click it to add it to the song');
+      } catch (err) {
+        const why = String(err && err.message);
+        flash(why === 'no-notes' ? file.name + ' has no notes'
+          : why === 'storage-full' ? 'Browser storage is full'
+          : 'Could not read ' + file.name);
+      }
     }
   });
 });
