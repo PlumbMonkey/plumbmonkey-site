@@ -11,7 +11,10 @@ compatibility_date = "2026-09-01"
 [vars]
 # Origins allowed to POST scores and visit counts. Reading the public top 10 is
 # open to anyone. Local dev adds any localhost origin via DEV in .dev.vars.
-ALLOWED_ORIGINS = "https://plumbmonkey.online,https://www.plumbmonkey.online"
+# GitHub Pages serves the site at plumbmonkey.ca (the repo's Pages domain);
+# plumbmonkey.online is a separate, older host with no arcade. Leaving .ca out
+# meant every score submitted from the live site was refused.
+ALLOWED_ORIGINS = "https://plumbmonkey.ca,https://www.plumbmonkey.ca,https://plumbmonkey.online,https://www.plumbmonkey.online"
 
 [[d1_databases]]
 binding = "DB"
