@@ -32,7 +32,7 @@ const CSS = `
   box-shadow: 0 0 0 2px var(--pm-hs-accent, #f0c274), 0 6px 22px rgba(0,0,0,.6); }
 .pm-hs-pin i { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
   background: var(--pm-hs-accent, #f0c274); color: #120d1f; font-style: normal; font-size: 11px; }
-.pm-hs-pin::after { content: ""; position: absolute; left: 50%; bottom: -7px; width: 1px; height: 7px;
+.pm-hs-pin::after { content: ""; position: absolute; left: 50%; bottom: calc(-1 * var(--lead, 7px)); width: 1px; height: var(--lead, 7px);
   background: var(--pm-hs-accent, #f0c274); opacity: .7; }
 .pm-hs-pin.dim { opacity: 0; pointer-events: none; }
 .pm-hs-pin.off { opacity: 0; pointer-events: none; }
@@ -151,13 +151,26 @@ export function createHotspots({ camera, renderer, root, targets, title = 'In th
   function update() {
     const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
     const checkOcclusion = root && (frame++ % 12 === 0);
+    const placed = [];
     for (const it of items) {
       v.copy(it.point).project(camera);
       const behind = v.z > 1 || v.z < -1;
       const out = Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05;
       it.pin.classList.toggle('off', behind || out);
       if (behind || out) continue;
-      it.pin.style.transform = `translate(${(v.x * 0.5 + 0.5) * w}px, ${(-v.y * 0.5 + 0.5) * h}px) translate(-50%, -100%)`;
+      // Pins whose targets are close on screen (a far-off console, say)
+      // would cover each other: lift a pin above any already placed one it
+      // overlaps, and stretch its leader line down to the target.
+      const px = (v.x * 0.5 + 0.5) * w, py = (-v.y * 0.5 + 0.5) * h;
+      let lift = 0;
+      if (!it.dim) {
+        const pw = it.pin.offsetWidth, ph = it.pin.offsetHeight;
+        const hits = (y) => placed.some((b) => px - pw / 2 < b.r && px + pw / 2 > b.l && y - ph < b.b && y > b.t);
+        while (lift < 4 * (ph + 6) && hits(py - lift)) lift += ph + 6;
+        placed.push({ l: px - pw / 2, r: px + pw / 2, t: py - lift - ph, b: py - lift });
+      }
+      it.pin.style.setProperty('--lead', (7 + lift) + 'px');
+      it.pin.style.transform = `translate(${px}px, ${py - lift}px) translate(-50%, -100%)`;
       if (checkOcclusion) {
         const dir = it.centre.clone().sub(camera.position);
         const dist = dir.length();
