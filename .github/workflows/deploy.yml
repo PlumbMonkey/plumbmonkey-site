@@ -13,11 +13,13 @@ concurrency:
   group: "pages"
   cancel-in-progress: true
 
+# Two jobs, as in GitHub's own Pages workflows. Building, uploading and
+# deploying in one job failed on its first attempt time after time: the
+# deploy step, run straight after the upload, found "0 artifacts". The deploy
+# job now starts only once the build job has finished, so the uploaded site
+# is in place before anything looks for it.
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -44,6 +46,13 @@ jobs:
         with:
           path: ./out
 
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
