@@ -51,6 +51,25 @@
   #tool:hover { border-color: rgba(183,156,255,.6); color: #ddd0ff; }
   @media (max-width: 640px) { #tool { font-size: 11px; padding: 6px 10px; } }
 
+  /* "Hear the room": play a demo groove or a local track and the room reacts. */
+  #listen { position: fixed; left: 12px; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 44px);
+    z-index: 31; width: 236px; padding: 10px 12px; border-radius: 12px;
+    background: rgba(10,8,20,.82); border: 1px solid rgba(183,156,255,.24);
+    backdrop-filter: blur(8px); color: #cfc8de; font: 12px/1.4 system-ui, sans-serif; }
+  #listen[hidden] { display: none; }
+  #listen h2 { margin: 0 0 2px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #b79cff; }
+  #listen p { margin: 0 0 8px; color: #8f88a3; }
+  #listen .row { display: flex; gap: 6px; }
+  #listen button { flex: 1; font: 600 12px system-ui, sans-serif; padding: 7px 8px; border-radius: 8px;
+    cursor: pointer; border: 1px solid rgba(183,156,255,.4); background: rgba(121,255,253,.08); color: #e6defa; }
+  #listen button:hover, #listen button:focus-visible { border-color: #79fffd; outline: none; }
+  #listen button[aria-pressed="true"] { background: #79fffd; color: #0b0918; border-color: #79fffd; }
+  #listen .now { margin-top: 8px; min-height: 1.4em; color: #9ef7f5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #listen .now a { color: #ff9be6; }
+  @media (max-width: 640px) { #listen { width: auto; right: 12px; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 136px); }
+    #listen .now:empty { display: none; }
+    #listen p { display: none; } }
+
   #hint { position: fixed; right: 12px; bottom: max(64px, calc(env(safe-area-inset-bottom) + 56px));
     z-index: 30; font-size: 12px; color: #7e7791; text-align: right; pointer-events: none; }
   @media (max-width: 640px) { #hint { display: none; } }
@@ -77,6 +96,16 @@
 <nav id="views" hidden aria-label="Viewpoints"></nav>
 <div id="tip" aria-hidden="true"></div>
 <a id="tool" href="/visual/index.html" target="_top">Open the live visualiser</a>
+<section id="listen" hidden aria-label="Hear the room">
+  <h2>Hear the room</h2>
+  <p>Play some music and watch the Luminarium answer it.</p>
+  <div class="row">
+    <button type="button" id="demoBtn" aria-pressed="false">▶ Play demo</button>
+    <button type="button" id="trackBtn">Use my track…</button>
+  </div>
+  <input type="file" id="trackFile" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac" hidden />
+  <div class="now" id="listenNow" aria-live="polite"></div>
+</section>
 <div id="hint">drag to look · scroll to zoom · click a numbered console screen, or pick from the list</div>
 
 <script type="importmap">
@@ -97,6 +126,7 @@ import { initXRRoom } from '/shared/xr-room.js';
 import { createRoomBounds } from '/shared/room-bounds.js';
 import { overlayScreen, art } from '/shared/screen-cards.js';
 import { createHotspots } from '/shared/room-hotspots.js';
+import { createRoomLife } from '/luminarium/room-life.js';
 
 const loaderEl = document.getElementById('loader');
 const barEl = document.querySelector('#bar i');
@@ -354,6 +384,40 @@ function dressConsole(root) {
   });
 }
 
+let life = null;
+function wakeRoom(root) {
+  const panel = document.getElementById('listen');
+  const demoBtn = document.getElementById('demoBtn');
+  const trackBtn = document.getElementById('trackBtn');
+  const fileEl = document.getElementById('trackFile');
+  const now = document.getElementById('listenNow');
+  const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const more = ' · <a href="/visual/index.html" target="_top">More in the Visualiser →</a>';
+  const ui = {
+    setState(state, name) {
+      demoBtn.setAttribute('aria-pressed', String(state === 'demo'));
+      demoBtn.textContent = state === 'demo' ? '■ Stop' : '▶ Play demo';
+      trackBtn.textContent = state === 'track' ? '■ Stop track' : 'Use my track…';
+      now.innerHTML = state === 'demo' ? 'Demo' + more
+        : state === 'track' ? '♪ ' + esc(name) + more
+        : state === 'loading' ? 'Loading ' + esc(name) + '…'
+        : state === 'error' ? 'Could not play ' + esc(name)
+        : '';
+    },
+  };
+  life = createRoomLife({ THREE, root, lights: { core, eye, kick }, ui });
+  demoBtn.addEventListener('click', () => life.playDemo());
+  trackBtn.addEventListener('click', () => {
+    if (trackBtn.textContent.startsWith('■')) life.stop(); else fileEl.click();
+  });
+  fileEl.addEventListener('change', () => {
+    const f = fileEl.files[0];
+    fileEl.value = '';
+    if (f) life.playFile(f);   // decoded locally; the file is never uploaded
+  });
+  panel.hidden = false;
+}
+
 gltfLoader.load('/luminarium/luminarium-web.glb',
   (gltf) => {
     scene.add(gltf.scene);
@@ -370,6 +434,7 @@ gltfLoader.load('/luminarium/luminarium-web.glb',
     const n = wireTargets(gltf.scene);
     if (n !== 3) console.warn(`luminarium: wired ${n} targets, expected 3`);
     dressConsole(gltf.scene);
+    wakeRoom(gltf.scene);
 
     const cams = [];
     gltf.scene.traverse((o) => { if (o.isCamera) cams.push(o); });
@@ -467,7 +532,10 @@ addEventListener('resize', () => {
 });
 
 const tipPos = new THREE.Vector3();
+const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (life) life.update(dt);
   if (!xr.presenting) {
     controls.update();
     if (bounds) bounds.apply();
