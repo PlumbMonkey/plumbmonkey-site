@@ -66,7 +66,7 @@ const CSS = `
 @media (prefers-reduced-motion: reduce) { .pm-hs-pin .pulse { animation: none; } .pm-hs-pin { transition: none; } }
 `;
 
-export function createHotspots({ camera, renderer, root, targets, title = 'In this room', hint, side = 'left' }) {
+export function createHotspots({ camera, renderer, root, targets, title = 'In this room', hint, side = 'left', pins = true, folded = false }) {
   if (!document.getElementById('pm-hs-style')) {
     const s = document.createElement('style');
     s.id = 'pm-hs-style';
@@ -77,6 +77,7 @@ export function createHotspots({ camera, renderer, root, targets, title = 'In th
   const layer = document.createElement('div');
   layer.className = 'pm-hs-layer';
   document.body.appendChild(layer);
+  if (!pins) layer.style.display = 'none';
 
   const panel = document.createElement('nav');
   panel.className = 'pm-hs-panel' + (side === 'right' ? ' right' : '');
@@ -102,7 +103,7 @@ export function createHotspots({ camera, renderer, root, targets, title = 'In th
   };
   let touched = false;
   head.addEventListener('click', () => { touched = true; setOpen(panel.classList.contains('closed')); });
-  if (innerWidth < 640) setOpen(false);           // phones: start folded, pins carry it
+  if (folded || innerWidth < 640) setOpen(false);  // phones: start folded, pins carry it
   renderer.domElement.addEventListener('pointerdown', () => { if (!touched) setOpen(false); touched = true; }, { once: true });
 
   const items = targets.map((t, i) => {
@@ -149,6 +150,7 @@ export function createHotspots({ camera, renderer, root, targets, title = 'In th
   let frame = 0;
 
   function update() {
+    if (!pins) return;                 // list-only mode: no pins to place
     const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
     const checkOcclusion = root && (frame++ % 12 === 0);
     const placed = [];
@@ -185,8 +187,9 @@ export function createHotspots({ camera, renderer, root, targets, title = 'In th
 
   return {
     update,
-    setVisible(on) { layer.style.display = panel.style.display = on ? '' : 'none'; },
+    setVisible(on) { panel.style.display = on ? '' : 'none'; layer.style.display = on && pins ? '' : 'none'; },
     // Change one entry's second line in the list (e.g. once a room knows more).
     setSub(index, text) { const it = items[index]; if (it) it.small.textContent = text; },
+    setOpen,
   };
 }
