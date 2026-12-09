@@ -59,6 +59,9 @@
   #hint { position: fixed; right: 12px; bottom: max(64px, calc(env(safe-area-inset-bottom) + 56px));
     z-index: 30; font-size: 12px; color: #7e7791; text-align: right; pointer-events: none; }
   @media (max-width: 640px) { #hint { display: none; } }
+  /* The door list: on a phone the Exit and menu buttons share its top edge,
+     so it drops below them. */
+  @media (max-width: 640px) { body .pm-hs-panel { top: 60px; } }
 
   @media (prefers-reduced-motion: reduce) {
     #loader, #tip { transition: none; }
@@ -99,6 +102,8 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initXRRoom } from '/shared/xr-room.js';
 import { createRoomBounds } from '/shared/room-bounds.js';
+import { createHotspots } from '/shared/room-hotspots.js';
+import { startFoyerLife } from '/foyer/foyer-life.js';
 
 const loaderEl = document.getElementById('loader');
 const barEl = document.querySelector('#bar i');
@@ -207,10 +212,12 @@ chandelier.position.set(0, 4.6, 0.2);
 scene.add(chandelier);
 
 // Sconces, one warm pool per side wall.
+const sconceLights = [];
 for (const x of [-4.1, 4.1]) {
   const l = new THREE.PointLight(0xffa055, 7, 7.5, 2);
   l.position.set(x, 2.5, -1.6);
   scene.add(l);
+  sconceLights.push(l);
 }
 
 // Moonlight through the tall left-hand window, aimed across the floor.
@@ -362,7 +369,7 @@ renderer.domElement.addEventListener('pointerleave', () => {
   setHover(null);
 });
 
-renderer.domElement.addEventListener('pointerdown', (e) => { downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerdown', (e) => { downAt = [e.clientX, e.clientY]; flight = null; });
 renderer.domElement.addEventListener('pointerup', (e) => {
   if (!downAt) return;
   const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]);
@@ -459,6 +466,57 @@ function sealWindowWell(root) {
   }
 }
 
+/* Every door, as a list. The arches are the way in, but on a phone the upper
+   ones are a fingertip wide and some sit half behind the gallery rails, and a
+   visitor who never sweeps the pointer over them does not learn which rooms
+   exist. The list names all ten and says where each one is; picking one turns
+   to face its arch, lights it, and walks through. It starts folded, so the
+   arrival view (matched to the entry film) is untouched. */
+const WHERE = {
+  P01: 'Ground floor · by the front door', P02: 'Ground floor · by the front door',
+  P03: 'Ground floor · right', P04: 'Top of the stairs', P05: 'Top of the stairs',
+  P06: 'Top of the stairs', P07: 'Left gallery', P08: 'Left gallery',
+  P09: 'Right gallery', P10: 'Right gallery',
+};
+let doorList = null, flight = null, life = null;
+function addDoorList(root) {
+  const key = (p) => /^PRT_(P\d\d)_/.exec(p.mesh.name)[1];
+  const order = [...portals].sort((a, b) => (b.live - a.live) || key(a).localeCompare(key(b)));
+  doorList = createHotspots({
+    camera, renderer, root, pins: false, folded: true,
+    title: 'Rooms of the manor',
+    hint: 'Pick a room to walk through its door.',
+    targets: order.map((p) => ({
+      label: p.label === 'Coming Soon' ? 'A room not yet open' : p.label,
+      sub: p.live ? WHERE[key(p)] : `${WHERE[key(p)]} · under construction`,
+      live: p.live, meshes: [p.mesh], open: () => faceDoor(p),
+    })),
+  });
+}
+function faceDoor(p) {
+  const at = new THREE.Vector3();
+  p.anchor.getWorldPosition(at);
+  doorList.setOpen(false);
+  setHover(p);
+  const go = () => walkTo(p.href);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { go(); return; }
+  /* Turn on the spot rather than travel: the camera stays where the visitor
+     put it and only the look moves, so it reads as "that door, there". The
+     target sits a few metres out along the new line of sight, as OrbitControls
+     expects, and the walk starts once the turn has settled. */
+  const dir = at.clone().sub(camera.position).normalize();
+  flight = { t: 0, fromTgt: controls.target.clone(),
+             toTgt: camera.position.clone().addScaledVector(dir, Math.min(5, camera.position.distanceTo(at))),
+             done: () => setTimeout(go, 350) };
+}
+function stepFlight(dt) {
+  if (!flight) return;
+  flight.t = Math.min(1, flight.t + dt / 0.8);
+  const k = flight.t < 0.5 ? 2 * flight.t * flight.t : 1 - Math.pow(-2 * flight.t + 2, 2) / 2;
+  controls.target.lerpVectors(flight.fromTgt, flight.toTgt, k);
+  if (flight.t >= 1) { const d = flight.done; flight = null; d(); }
+}
+
 let mixer = null;
 const clock = new THREE.Clock();
 
@@ -479,6 +537,13 @@ gltfLoader.load('/foyer/foyer-web.glb',
 
     liftChandelier(gltf.scene);
     sealWindowWell(gltf.scene);
+    addDoorList(gltf.scene);
+    life = startFoyerLife({
+      scene, root: gltf.scene, chandelier, sconces: sconceLights, moon,
+      liveOrbs: portals.filter((p) => p.live)
+        .map((p) => gltf.scene.getObjectByName(p.mesh.name.replace(/_Room$/, '_Orb')))
+        .filter(Boolean),
+    });
 
     if (gltf.animations && gltf.animations.length) {
       mixer = new THREE.AnimationMixer(gltf.scene);
@@ -631,8 +696,11 @@ addEventListener('resize', () => {
 
 const tipPos = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
-  if (mixer) mixer.update(clock.getDelta());
+  const dt = clock.getDelta();
+  if (mixer) mixer.update(dt);
+  if (life) life(dt);
   if (!xr.presenting) {
+    stepFlight(dt);
     controls.update();
     if (bounds) bounds.apply();
   }
