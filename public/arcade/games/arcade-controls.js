@@ -94,6 +94,7 @@ const ArcadeControls = (function () {
     injectStyles();
     buildChrome();
     buildPad();
+    armAutoFullscreen();
 
     // Show the on-screen pad wherever a keyboard is unlikely: phones/tablets
     // and the Quest browser. Desktop keeps a clean screen but can summon it
@@ -445,6 +446,43 @@ const ArcadeControls = (function () {
     bar.appendChild(gp);
 
     document.body.appendChild(bar);
+  }
+
+  // ---------------------------------------------------------------------
+  // Start in fullscreen. A browser only grants fullscreen inside a user
+  // gesture, so a page cannot enter it on load; instead the first tap, click
+  // or key press in the game (normally the one that starts it) also takes it
+  // fullscreen, and on a phone turns it to landscape where that is allowed.
+  // Once only: a player who leaves fullscreen (Esc, or the ⛶ chip) is not
+  // pulled back in. Never in a frame (the arcade's own previews and embeds),
+  // never from a link, and quietly nothing where the browser can't do it
+  // (iPhone Safari has no element fullscreen).
+  function armAutoFullscreen() {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req || window.top !== window) return;
+    let done = false;
+    const go = (e) => {
+      if (done) return;
+      if (e.type === 'keydown' && (e.key === 'Escape' || e.metaKey || e.ctrlKey || e.altKey)) return;
+      const t = e.target;
+      if (t && t.closest && t.closest('a, .ac-chip, #sm-fs, input, textarea, select')) return;
+      done = true;
+      off();
+      if (document.fullscreenElement || document.webkitFullscreenElement) return;
+      try {
+        const p = req.call(el);
+        if (isCoarse && p && p.then) {
+          p.then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'))
+            .catch(() => {});
+        }
+      } catch (err) { /* not allowed here: play on in the window */ }
+    };
+    // pointerup/keydown are activation-triggering; capture so the game's own
+    // handlers (and any stopPropagation in them) don't hide the gesture.
+    const evs = ['pointerup', 'keydown'];
+    const off = () => evs.forEach((t) => window.removeEventListener(t, go, true));
+    evs.forEach((t) => window.addEventListener(t, go, true));
   }
 
   function toggleFullscreen() {
