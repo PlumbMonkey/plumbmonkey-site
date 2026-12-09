@@ -117,6 +117,8 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initXRRoom } from '/shared/xr-room.js';
 import { createRoomBounds } from '/shared/room-bounds.js';
+import { createHotspots } from '/shared/room-hotspots.js';
+import { dressCarpet, darkenPanels, lightBoard } from '/arcade/room-dress.js';
 
 const loaderEl = document.getElementById('loader');
 const barEl = document.querySelector('#bar i');
@@ -531,6 +533,50 @@ const BOARD_W = 1.14, BOARD_H = 1.46;           // metres; the board face is 1.3
 const BOARD_CENTRE = new THREE.Vector3(-3.305, 2.35, 6.5);
 const BOARD_FONT = '"Futura", "Century Gothic", "Josefin Sans", "Trebuchet MS", sans-serif';
 
+/* A list of every cabinet with its current champion. Choosing one flies the
+   camera to stand in front of that machine (it does not leave the room), so
+   the list is a way to find a game and see who holds it. */
+let cabinetList = null, flight = null;
+const slugOf = (c) => c.href.split('/').find((s) => s.startsWith('spectral-'));
+function addCabinetList() {
+  const order = [...cabinets].sort((a, b) => a.label.localeCompare(b.label));
+  cabinetList = { order, list: createHotspots({
+    camera, renderer, root, pins: false, folded: true,
+    title: 'Cabinets in this room',
+    hint: 'Pick a game to walk up to it, then click the cabinet to play.',
+    targets: order.map((c) => ({
+      label: c.label, sub: 'No champion yet', accent: '#f0c274', live: c.live,
+      meshes: c.glow, open: () => flyTo(c),
+    })),
+  }) };
+}
+function onChampions(bySlug) {
+  if (!cabinetList) return;
+  cabinetList.order.forEach((c, i) => {
+    const best = bySlug[slugOf(c)];
+    cabinetList.list.setSub(i, best ? `♛ ${best.i} · ${Number(best.s).toLocaleString()}` : 'No champion yet — be the first');
+  });
+}
+function flyTo(c) {
+  const screen = new THREE.Vector3();
+  (c.screen || c.anchor).getWorldPosition(screen);
+  // Cabinets stand against the side walls and face the aisle (x = 0).
+  const out = new THREE.Vector3(-Math.sign(screen.x) || 1, 0, 0);
+  const to = screen.clone().addScaledVector(out, 1.7).setY(1.62);
+  cabinetList.list.setOpen(false);     // out of the way of the cabinet
+  viewsEl.querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', 'false'));
+  flight = { t: 0, fromPos: camera.position.clone(), fromTgt: controls.target.clone(), toPos: to, toTgt: screen.clone().setY(screen.y - 0.05) };
+  setHover(c);
+}
+function stepFlight(dt) {
+  if (!flight) return;
+  flight.t = Math.min(1, flight.t + dt / 0.9);
+  const k = flight.t < 0.5 ? 2 * flight.t * flight.t : 1 - Math.pow(-2 * flight.t + 2, 2) / 2;
+  camera.position.lerpVectors(flight.fromPos, flight.toPos, k);
+  controls.target.lerpVectors(flight.fromTgt, flight.toTgt, k);
+  if (flight.t >= 1) { flight = null; scheduleLiveUpdate(); }
+}
+
 function setupScoreBoard(root) {
   const names = root.getObjectByName('HS_Names');
   const vals = root.getObjectByName('HS_Vals');
@@ -600,6 +646,7 @@ function setupScoreBoard(root) {
     draw(rows);
     names.visible = vals.visible = false;
     panel.visible = true;
+    onChampions(Object.fromEntries(slugs.map((slug) => [slug, (games[slug] || [])[0] || null])));
   }
 
   // The last global boards this browser saw (shared with the list page and
@@ -656,6 +703,10 @@ gltfLoader.load('/arcade/arcade-web.glb',
 
     const n = wireCabinets(gltf.scene);
     if (n !== 12) console.warn(`arcade: wired ${n} cabinets, expected 12`);
+    dressCarpet(THREE, gltf.scene, renderer);
+    darkenPanels(gltf.scene);
+    lightBoard(THREE, scene, BOARD_CENTRE);
+    addCabinetList();
     setupScoreBoard(gltf.scene);
 
     if (gltf.animations && gltf.animations.length) {
@@ -845,7 +896,10 @@ addEventListener('resize', () => {
 
 const tipPos = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
-  if (mixer) mixer.update(clock.getDelta());
+  const dt = clock.getDelta();
+  if (mixer) mixer.update(dt);
+  stepFlight(Math.min(dt, 0.1));
+  if (cabinetList) cabinetList.list.setVisible(!xr.presenting);
   if (!xr.presenting) {
     controls.update();
     if (bounds) bounds.apply();
