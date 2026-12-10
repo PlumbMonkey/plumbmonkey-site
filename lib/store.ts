@@ -2,8 +2,11 @@
    Plumbmonkey — THE canonical product catalogue.
 
    Every product here is REAL: title, price and `id` were read off
-   https://plumbmonkey.gumroad.com on 2026-09-07, and each `id` is the live
-   Gumroad permalink. Cover art was downloaded from Gumroad's CDN into
+   https://plumbmonkey.gumroad.com on 2026-09-07 and re-checked on 2026-12-09,
+   and each `id` is the live Gumroad permalink. On the re-check, Stave had gone
+   on sale and the Quick Invoice Generator (oztqk) had been taken off sale (its
+   page now reads "This product is not currently for sale"), so the shop
+   gained one and lost the other. Cover art was downloaded from Gumroad's CDN into
    public/store/ rather than hotlinked, so the shop does not go blank if that
    CDN moves a file.
 
@@ -16,7 +19,8 @@
    So: do not add a product here that is not live on Gumroad, and do not invent
    a price. If something is coming, say so in prose on the page — the shop shows
    a "more on the way" note for exactly that purpose. Verify a permalink
-   resolves before adding it:
+   resolves before adding it, and that the page does not say it is off sale
+   (an unpublished product still answers 200):
 
        curl -s -o /dev/null -w '%{http_code}' -L https://plumbmonkey.gumroad.com/l/<id>
 
@@ -54,12 +58,20 @@ export const CATEGORIES: { id: ProductCategory; label: string; blurb: string }[]
   },
   {
     id: "tools",
-    label: "Tools",
-    blurb: "Small software that does one job without a subscription.",
+    label: "Software",
+    blurb: "Desktop software that runs on your machine. No cloud, no subscription.",
   },
 ];
 
 export const PRODUCTS: Product[] = [
+  {
+    id: "veltsm",
+    title: "Stave — Audio to MIDI Desktop App",
+    blurb: "Drop in a WAV, MP3 or M4A and get editable MIDI: tempo, key, and drums, bass, chords and melody on their own tracks. Windows, Mac and Linux.",
+    price: "CAD$54",
+    category: "tools",
+    image: "/store/stave.png",
+  },
   {
     id: "ldyyk",
     title: "Rock Drum MIDI Pack: Starter Edition",
@@ -91,14 +103,6 @@ export const PRODUCTS: Product[] = [
     price: "CAD$12",
     category: "midi",
     image: "/store/trap-bass.png",
-  },
-  {
-    id: "oztqk",
-    title: "Quick Invoice Generator",
-    blurb: "Polished invoice PDFs in seconds. No signup, no monthly fee.",
-    price: "CAD$9",
-    category: "tools",
-    image: "/store/invoice-generator.jpg",
   },
   {
     id: "ddxxn",

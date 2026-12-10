@@ -17,7 +17,7 @@ import {
  * One page rather than the four it replaced. /sales-hub used to be a landing
  * page fronting /sales-hub/audio, /visual and /business, which made sense for
  * the twelve products it claimed to have and none at all for the nine that
- * actually exist: a category page holding a single invoice generator is a worse
+ * actually exist: a category page holding a single product is a worse
  * experience than a filter chip. The sub-routes are gone.
  *
  * Checkout is Gumroad's, deliberately. It handles tax, currency and delivery,
@@ -50,7 +50,7 @@ export default function StorePage() {
             <span className="block text-brass-200">home with you.</span>
           </h1>
           <p className="mx-auto mt-8 max-w-2xl text-lg leading-relaxed text-moonlit-200">
-            MIDI packs, royalty-free jams and small tools — made here, priced like they were
+            MIDI packs, royalty-free jams and desktop software — made here, priced like they were
             made by one person rather than a company. Checkout and delivery run through
             Gumroad.
           </p>

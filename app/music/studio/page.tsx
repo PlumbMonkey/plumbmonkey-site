@@ -189,8 +189,8 @@ export default function MusicPage() {
           ))}
         </div>
         <div className="mt-14 text-center">
-          <p className="text-sm text-slate-500">Want sampled kits, MIDI-controller support and deeper sound design?</p>
-          <a href="https://plumbmonkey.gumroad.com/" target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex text-sm font-semibold text-violet-300 hover:text-violet-200">Visit the Plumbmonkey Store →</a>
+          <p className="text-sm text-slate-500">Want to turn any recording into editable MIDI, on your own machine?</p>
+          <a href="https://plumbmonkey.gumroad.com/l/veltsm" target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex text-sm font-semibold text-violet-300 hover:text-violet-200">Get Stave, the desktop app →</a>
         </div>
       </section>
     </main>
