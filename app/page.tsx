@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import HeroLoop from "./components/HeroLoop";
 import ManorEntry from "./components/ManorEntry";
+import NeonToggle from "./components/NeonToggle";
 import RoomDoors from "./components/RoomDoors";
 
 export const metadata: Metadata = {
@@ -44,6 +45,11 @@ export default function HomePage() {
               >
                 Watch the Work
               </Link>
+            </div>
+            {/* The neon cursor is a choice, remembered across the site and the
+                3D rooms. Off until switched on. */}
+            <div className="mt-5 flex justify-end">
+              <NeonToggle />
             </div>
         </div>
 

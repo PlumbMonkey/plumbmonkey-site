@@ -292,7 +292,7 @@ function setHover(t) {
   hovered = t;
   if (t) {
     t.glows.forEach((m, i) => { m.material.emissiveIntensity = t.base[i] * 1.6; });
-    tipEl.innerHTML = `<b>${t.label}</b><small>Click to open</small>`;
+    tipEl.innerHTML = `<b>${t.label}</b><small>${t.act ? 'Click to play' : 'Click to open'}</small>`;
     tipEl.classList.add('on');
     renderer.domElement.style.cursor = 'pointer';
   } else {
@@ -337,8 +337,10 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   const t = pick(e.clientX, e.clientY);
   if (!t) return;
   if (!t.live) { setHover(t); return; }
-  leaveTo(t.href);
+  openTarget(t);
 });
+// A screen either leaves for its page or, like the demo screen, acts in place.
+function openTarget(t) { if (t.act) t.act(); else leaveTo(t.href); }
 
 /* Touch has no hover, so the first tap names the route and the second opens it.
    The three screens sit side by side and are small on a phone, so committing on
@@ -362,9 +364,14 @@ const CARDS = {
   Music: { accent: '#ff88df', kicker: 'Next door', title: 'MUSIC ROOM', sub: 'Make a song first',
            body: ['Drum machines, synths and a', 'song arranger: make the track to light up.'],
            art: art.steps(3, 5), cta: 'Make music', titleScale: 0.13 },
-  Studio: { accent: '#99ff9e', kicker: 'Instruments & downloads', title: 'THE STUDIO', sub: 'SY-2, DM-2 and downloads',
-            body: ['The full-page instruments, saved projects', 'and the desktop downloads.'],
-            art: art.keys(), cta: 'Open the studio', titleScale: 0.13 },
+  /* The right-hand screen used to open /music/studio, the older sandbox
+     landing page, which the Music Room screen beside it already reaches from
+     inside the room: two routes to one place. It plays the room's own demo
+     groove instead, so the console offers something different on each screen. */
+  Studio: { accent: '#99ff9e', kicker: 'Right here', title: 'HEAR IT', sub: 'Play the demo groove',
+            body: ['A groove made in this room:', 'watch the Luminarium answer it.'],
+            art: art.wave('square'), cta: 'Play / stop the demo', titleScale: 0.13,
+            label: 'Hear the room', act: () => life && life.playDemo() },
 };
 const ORDER_TARGETS = ['Visual', 'Music', 'Studio'];
 let hotspots = null;
@@ -375,6 +382,7 @@ function dressConsole(root) {
     if (!spec) continue;
     t.accent = spec.accent;
     t.sub = spec.sub;
+    if (spec.act) { t.act = spec.act; t.label = spec.label; }
     const screen = t.glows.find((m) => /Screen/.test(m.name));
     if (screen) overlayScreen(screen, { ...spec, glow: 1.0 }, new THREE.Vector3(0, 0, 1));
   }
@@ -384,11 +392,11 @@ function dressConsole(root) {
     title: 'On the console',
     hint: 'The Luminarium turns music into light. Start with the centre screen.',
     targets: list.map((t) => ({
-      label: { Visual: 'Visualiser', Music: 'Music Room', Studio: 'The Studio' }[t.slug] || t.label,
+      label: { Visual: 'Visualiser', Music: 'Music Room', Studio: 'Hear the room' }[t.slug] || t.label,
       sub: t.sub, accent: t.accent, live: t.live,
       meshes: t.glows.filter((m) => /Screen/.test(m.name)),
       lift: 0.12,
-      open: () => leaveTo(t.href),
+      open: () => openTarget(t),
     })),
   });
 }

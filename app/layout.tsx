@@ -103,6 +103,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             scores (workers/plumbmonkey-api). Not deferred, so ArcadeRoom can
             read window.PMApi on its first render. */}
         <script src="/shared/track.js" />
+        {/* The neon cursor, if the visitor switched it on (home page). */}
+        <script src="/shared/neon-pref.js" defer />
       </head>
       <body className="min-h-screen font-body antialiased">
         <NavBar />
