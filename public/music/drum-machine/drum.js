@@ -2,7 +2,7 @@
 // GHOST CIRCUIT — Web Drum Machine (scaffold)
 // 8 tracks x 16 steps, Web-Audio-synthesized voices, drift-free
 // lookahead scheduler. No samples, no backend.
-// Companion/funnel to the desktop Drum Machine on Gumroad.
+// Companion/funnel to Stave, the desktop app on Gumroad.
 // ============================================================
 
 // ---------- Audio context ----------

@@ -128,8 +128,7 @@ export default function ScreeningRoomPage() {
           </div>
           <div className="mt-12 text-center">
             <p className="mb-4 text-sm text-moonlit-400">
-              MIDI packs, music loops, producer tools, 3D assets, and more. New releases regularly
-              added.
+              MIDI packs, royalty-free jams and Stave, the audio-to-MIDI desktop app.
             </p>
             <a
               href="https://plumbmonkey.gumroad.com/"
