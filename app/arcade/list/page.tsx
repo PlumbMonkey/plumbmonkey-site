@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Cinzel } from "next/font/google";
 import ArcadeRoom from "../ArcadeRoom";
-import NeonCursor from "../../components/NeonCursor";
 
 /* The marquees and headings have always asked for Cinzel, but nothing loaded
    it, so they rendered in Georgia. */
@@ -28,10 +27,9 @@ export const metadata: Metadata = {
 export default function ArcadePage() {
   return (
     <main className={`min-h-screen bg-[#07040f] text-purple-100 ${cinzel.variable}`}>
-      {/* Neon trail — the arcade lobby only. The games themselves opt out:
-          Swarm and Mess Hall aim with the mouse, and a glowing ribbon over
-          the reticle would fight the gameplay. */}
-      <NeonCursor />
+      {/* The neon cursor is the visitor's choice now (home page, see
+          /shared/neon-pref.js). The games never load it: Swarm and Mess Hall
+          aim with the mouse, and a ribbon over the reticle would fight play. */}
 
       {/* Hero */}
       <section className="max-w-5xl mx-auto px-6 pt-28 pb-10 text-center md:pt-32">

@@ -142,4 +142,13 @@
   } else {
     build();
   }
+
+  /* The neon cursor, if the visitor switched it on (home page). Every 3D room
+     loads this menu, so they all honour the choice from here. */
+  if (!document.querySelector('script[src="/shared/neon-pref.js"]')) {
+    var np = document.createElement("script");
+    np.src = "/shared/neon-pref.js";
+    np.defer = true;
+    document.head.appendChild(np);
+  }
 })();
