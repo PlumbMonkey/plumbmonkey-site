@@ -36,6 +36,8 @@
   #hint { position: fixed; right: 12px; bottom: max(64px, calc(env(safe-area-inset-bottom) + 56px));
     z-index: 30; font-size: 12px; color: #7e7791; text-align: right; pointer-events: none; }
   @media (max-width: 640px) { #hint { display: none; } }
+  /* The exhibit list: on a phone the Exit and menu buttons share its top edge. */
+  @media (max-width: 640px) { body .pm-hs-panel { top: 60px; } }
 </style>
 <link rel="stylesheet" href="/shared/room-menu.css" />
 <!-- Synchronous and before the loader markup on purpose: this wears the
@@ -53,7 +55,7 @@
 </div>
 
 <nav id="views" hidden aria-label="Viewpoints"></nav>
-<div id="hint">drag to look · scroll to zoom · right-drag to pan</div>
+<div id="hint">drag to look · scroll to zoom · click a painting to see it close</div>
 
 <script type="importmap">
 {
@@ -70,6 +72,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initXRRoom } from '/shared/xr-room.js';
+import { createRoomBounds } from '/shared/room-bounds.js';
+import { createHotspots } from '/shared/room-hotspots.js';
+import { addGalleryLife } from './gallery-life.js';
+import { setupExhibits } from './gallery-exhibits.js';
 
 const loaderEl = document.getElementById('loader');
 const barEl = document.querySelector('#bar i');
@@ -88,7 +94,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMappingExposure = 1.35;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -108,7 +114,7 @@ controls.maxDistance = 60;
 /* The web GLB ships without lights (the Blender scene uses 87 of them), so the
    room is lit here. Emissive materials — candle flames, artwork, fountain glow —
    do come through the export and carry a lot of the character. */
-scene.add(new THREE.HemisphereLight(0x8899ff, 0x241a12, 0.55));
+scene.add(new THREE.HemisphereLight(0x8899ff, 0x241a12, 0.75));
 const moon = new THREE.DirectionalLight(0x9fb4ff, 1.5);
 moon.position.set(-6, 26, -34);
 scene.add(moon);
@@ -116,7 +122,7 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.12));
 
 // warm pools roughly under the three chandeliers (Blender Z-up -> glTF Y-up)
 for (const z of [11, 2, -7.5]) {
-  const l = new THREE.PointLight(0xffb066, 26, 26, 2);
+  const l = new THREE.PointLight(0xffb066, 34, 28, 2);
   l.position.set(0, 7.6, z);
   scene.add(l);
 }
@@ -142,13 +148,22 @@ const xr = initXRRoom({
 const draco = new DRACOLoader().setDecoderPath('./vendor/draco/gltf/');
 const gltfLoader = new GLTFLoader().setDRACOLoader(draco);
 
-let mixer = null;
+let mixer = null, bounds = null, life = null, exhibits = null;
 const clock = new THREE.Clock();
 
 gltfLoader.load('./gallery-web.glb',
   (gltf) => {
     scene.add(gltf.scene);
     xr.setRoot(gltf.scene);
+
+    /* Fence the camera into the hall: orbiting through a wall showed the
+       building for the box it is. */
+    bounds = createRoomBounds({ camera, controls, object: gltf.scene, margin: 0.5, floorY: 0.6 });
+    const plinths = [];
+    gltf.scene.traverse((o) => { if (/^MOUNT_Pedestal_\d+$/.test(o.name)) plinths.push(o); });
+    life = addGalleryLife({ scene, root: gltf.scene, plinths });
+    exhibits = setupExhibits({ camera, controls, renderer, root: gltf.scene, createHotspots });
+    window.__gallery = { scene, camera, controls, exhibits };
 
     if (gltf.animations && gltf.animations.length) {
       mixer = new THREE.AnimationMixer(gltf.scene);
@@ -183,7 +198,12 @@ gltfLoader.load('./gallery-web.glb',
         b.setAttribute('aria-current', String(b === btn)));
     };
 
-    cams.forEach((cam, i) => {
+    /* Four viewpoints, not nine. Instruments, The Manor, Drum Kit, Fountain
+       and Band Wing were close-ups of single exhibits, which the "In this
+       room" list now flies to; what is left are the four places to stand. */
+    const SHOWN = ['CAM_Arrival', 'CAM_Hero', 'CAM_Balcony', 'CAM_BalconyOverlook'];
+    const offered = cams.filter((c) => SHOWN.includes(c.name));
+    (offered.length ? offered : cams).forEach((cam, i) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = LABEL[cam.name] || cam.name.replace(/^CAM_/, '');
@@ -216,12 +236,18 @@ addEventListener('resize', () => {
 });
 
 renderer.setAnimationLoop(() => {
-  if (mixer) mixer.update(clock.getDelta());
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (mixer) mixer.update(dt);
+  if (life) life(dt);
   /* Skipped while presenting: OrbitControls writes camera.position/quaternion,
      which is exactly what three fills from the headset pose each XR frame.
      Damping runs even when controls.enabled is false, hence the guard here
      rather than relying on the flag. */
-  if (!xr.presenting) controls.update();
+  if (!xr.presenting) {
+    if (exhibits) exhibits.update(dt);
+    controls.update();
+    if (bounds) bounds.apply();
+  }
   xr.update();
   renderer.render(scene, camera);
 });
