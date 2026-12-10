@@ -276,7 +276,10 @@ function openEditor(clip) {
   const grid = document.getElementById('editorGrid');
   grid.style.gridTemplateColumns = '86px repeat(16, 1fr)';
   grid.innerHTML = '';
-  DrumEngine.TRACKS.forEach((tr, ti) => {
+  // DM-1 beats have eight rows; DM-2 beats and drum MIDI add Ride and Crash.
+  const rows = (DrumEngine.ALL_TRACKS || DrumEngine.TRACKS).slice(0, Math.max(DrumEngine.TRACKS.length, clip.data.pattern.length));
+  rows.forEach((tr, ti) => {
+    if (!clip.data.pattern[ti]) clip.data.pattern[ti] = new Array(STEPS_PER_BAR).fill(0);
     const label = document.createElement('div');
     label.className = 'ed-label';
     label.textContent = tr.name;
@@ -584,7 +587,7 @@ function exportMidi() {
         for (let s = 0; s < STEPS_PER_BAR; s++) {
           const swingTicks = (s % 2 === 1) ? Math.round(ticksPerStep * doc.swing) : 0;
           const tick = ((bl.startBar + rep) * STEPS_PER_BAR + s) * ticksPerStep + swingTicks;
-          DrumEngine.TRACKS.forEach((tr, ti) => {
+          (DrumEngine.ALL_TRACKS || DrumEngine.TRACKS).forEach((tr, ti) => {
             if (clip.data.pattern[ti] && clip.data.pattern[ti][s]) {
               const note = DrumEngine.GM_NOTE[tr.id];
               events.push({ tick, type: 'on', note, velocity: 100, channel: 9 });
@@ -745,7 +748,7 @@ window.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('focus', refreshClips);
   window.addEventListener('storage', e => { if (e.key === SongStore.KEY) refreshClips(); });
 
-  // Import a WAV/MP3/… (audio lane) or a MIDI file (riff) exported anywhere.
+  // Import a WAV/MP3/… (audio lane) or a MIDI file (drums → beats, the rest → a riff).
   const fileInput = document.getElementById('importFile');
   document.getElementById('importBtn').addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', async () => {
@@ -754,7 +757,9 @@ window.addEventListener('DOMContentLoaded', () => {
     for (const file of files) {
       try {
         const clip = await SongStore.importFile(file, file.name);
-        doc.clips.push(clip);
+        // A drum MIDI file can become several clips (one per distinct bar,
+        // plus a riff for any pitched part); take every one the store added.
+        SongStore.load().clips.forEach(c => { if (!doc.clips.some(x => x.id === c.id)) doc.clips.push(c); });
         persist();
         render();
         flash('Imported “' + clip.name + '” — click it to add it to the song');

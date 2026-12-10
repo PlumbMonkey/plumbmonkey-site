@@ -117,6 +117,7 @@
     if (div & 0x8000) throw new Error('smpte-midi');
     const tempos = [{ tick: 0, us: 500000 }];
     const notes = [];
+    const drumHits = [];      // channel-10 note-ons, by tick
     for (let t = 0; t < ntrk && p < d.byteLength; t++) {
       if (str(4) !== 'MTrk') break;
       const end = u32() + p;
@@ -136,6 +137,7 @@
         } else if (type === 0x90 || type === 0x80) {
           const midi = d.getUint8(p++), vel = d.getUint8(p++);
           const key = ch + ':' + midi;
+          if (type === 0x90 && vel > 0 && ch === 9) drumHits.push({ midi, tick });
           if (type === 0x90 && vel > 0) (open[key] = open[key] || []).push(tick);
           else if (open[key] && open[key].length && ch !== 9) notes.push({ midi, on: open[key].shift(), off: tick });
           else if (open[key]) open[key].shift();
@@ -158,7 +160,37 @@
     const bar = 4 * tempos[0].us / 1e6;
     const shift = Math.floor(t0 / bar) * bar;
     events.forEach(e => { e.onT -= shift; e.offT -= shift; });
-    return { events, bpm: Math.round(60e6 / tempos[tempos.length > 1 && tempos[0].tick === tempos[1].tick ? 1 : 0].us) };
+    return { events, drumHits, div, bpm: Math.round(60e6 / tempos[tempos.length > 1 && tempos[0].tick === tempos[1].tick ? 1 : 0].us) };
+  }
+
+  /* Channel-10 hits -> one-bar drum patterns on the shared engine's rows
+     (DrumEngine.ALL_TRACKS order: kick, snare, clap, closed hat, open hat,
+     low tom, hi tom, cowbell, ride, crash). Hits are snapped to 16ths; each
+     distinct bar becomes its own pattern, repeats of a bar are dropped. */
+  const GM_ROW = {
+    35: 0, 36: 0, 37: 1, 38: 1, 40: 1, 39: 2, 42: 3, 44: 3, 46: 4,
+    41: 5, 43: 5, 45: 5, 47: 6, 48: 6, 50: 6, 56: 7,
+    51: 8, 53: 8, 59: 8, 49: 9, 52: 9, 55: 9, 57: 9,
+  };
+  function drumPatterns(drumHits, div) {
+    const perStep = div / 4;                 // ticks per 16th
+    const bars = new Map();
+    drumHits.forEach(h => {
+      const row = GM_ROW[h.midi];
+      if (row === undefined) return;
+      const step = Math.round(h.tick / perStep);
+      const bar = Math.floor(step / 16);
+      if (!bars.has(bar)) bars.set(bar, Array.from({ length: 10 }, () => new Array(16).fill(0)));
+      bars.get(bar)[row][step % 16] = 1;
+    });
+    const seen = new Set(), out = [];
+    [...bars.keys()].sort((a, b) => a - b).forEach(b => {
+      const key = JSON.stringify(bars.get(b));
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(bars.get(b));
+    });
+    return out;
   }
 
   async function decodeDuration(blob) {
@@ -174,11 +206,23 @@
     const base = String(name || 'Import').replace(/\.[a-z0-9]+$/i, '').slice(0, 40) || 'Import';
     const isMidi = /\.midi?$/i.test(name || '') || /midi/.test(blob.type || '');
     if (isMidi) {
-      const { events } = midiToEvents(await blob.arrayBuffer());
-      if (!events.length) throw new Error('no-notes');
-      const clip = addClip('synth', base, { events, fx: { ...DRY_FX }, volume: 0.25 });
-      if (!clip) throw new Error('storage-full');
-      return clip;
+      const { events, drumHits, div } = midiToEvents(await blob.arrayBuffer());
+      // Drums (channel 10) become drum clips for the Drums lane, so a beat
+      // plays with drum sounds rather than as pitched synth notes.
+      const beats = drumPatterns(drumHits, div);
+      let first = null;
+      beats.forEach((pattern, i) => {
+        const c = addClip('drum', beats.length > 1 ? `${base} ${i + 1}` : base, { pattern, swing: 0 });
+        if (!c) throw new Error('storage-full');
+        first = first || c;
+      });
+      if (events.length) {
+        const clip = addClip('synth', base, { events, fx: { ...DRY_FX }, volume: 0.25 });
+        if (!clip) throw new Error('storage-full');
+        first = first || clip;
+      }
+      if (!first) throw new Error('no-notes');
+      return first;
     }
     const duration = await decodeDuration(blob);
     const recordingId = newId();

@@ -79,7 +79,7 @@
 
   function offer(blob, name) {
     const midi = /\.midi?$/i.test(name);
-    show(`Saved <b>${esc(name)}</b>. Add it to the Song view as ${midi ? 'a riff' : 'an audio clip'}?`, [
+    show(`Saved <b>${esc(name)}</b>. Add it to the Song view as ${midi ? 'a beat or riff' : 'an audio clip'}?`, [
       button('→ Send to Song', async () => {
         show('Sending…', [], 0);
         try {
