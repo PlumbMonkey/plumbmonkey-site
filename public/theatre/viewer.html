@@ -59,6 +59,25 @@
   #hint { position:fixed; right:12px; bottom:max(112px, calc(env(safe-area-inset-bottom) + 104px));
     z-index:30; font-size:12px; color:#7d7565; text-align:right; pointer-events:none; }
   @media (max-width:700px){ #hint{ display:none; } }
+  /* "Click the screen to watch", hung just under the picture. */
+  #screen-cue { position:fixed; z-index:30; pointer-events:none; opacity:0;
+    transform:translate(-50%, 0); transition:opacity .4s ease; white-space:nowrap;
+    padding:6px 12px; border-radius:999px; background:rgba(14,11,8,.82);
+    border:1px solid rgba(226,185,107,.45); color:#ffdca0;
+    font:700 11px/1 system-ui,sans-serif; letter-spacing:.12em; text-transform:uppercase; }
+  #screen-cue.on { opacity:1; }
+  body.watching #screen-cue { opacity:0; }
+  /* The programme: on a phone the Exit and menu buttons share its top edge. */
+  @media (max-width:640px){ body .pm-hs-panel { top:60px; } }
+  /* Phones: five viewpoints wrapped onto three rows and buried the Mode bar
+     above them. Keep each bar one row high instead; the viewpoints scroll
+     sideways if they still do not fit. */
+  @media (max-width:640px){
+    .bar { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+    .bar::-webkit-scrollbar { display:none; }
+    .bar button { padding:8px 10px; flex:none; }
+  }
+  @media (prefers-reduced-motion: reduce){ #screen-cue { transition:none; } }
 </style>
 <link rel="stylesheet" href="/shared/room-menu.css" />
 <!-- Synchronous and before the loader markup on purpose: this wears the
@@ -79,6 +98,7 @@
 <nav id="views" class="bar" hidden aria-label="Viewpoints"></nav>
 <div id="hint">drag to look · scroll to zoom · right-drag to pan</div>
 <button id="leave-screen" type="button">✕ Leave the screen</button>
+<div id="screen-cue" aria-hidden="true">▶ Click the screen to watch</div>
 
 <script type="importmap">
 {
@@ -97,11 +117,22 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 import { initXRRoom } from '/shared/xr-room.js';
 import { createRoomBounds } from '/shared/room-bounds.js';
+import { createHotspots } from '/shared/room-hotspots.js';
 
 /* WHAT PLAYS ON THE CINEMA SCREEN.
-   Change this one id to run something else; nothing else in the file knows
-   which video it is. */
+   CINEMA_VIDEO_ID is the film the screen comes down showing. PROGRAMME is the
+   "Now showing" list beside it: the showreel pieces from the Theatre's own
+   page, so a visitor can watch the work in the room built for it. Add, drop or
+   reorder entries freely; nothing else in the file knows which videos these are. */
 const CINEMA_VIDEO_ID = 'Osi_cPTvmZk';
+const PROGRAMME = [
+  { id: '9z97EOMQXiM', title: 'Force of Nature', sub: 'Lyric music video' },
+  { id: '1rH8Hf8PI64', title: 'Coffee House', sub: 'Commercial · original music' },
+  { id: 'lk4YO6IBMgU', title: 'Luno the Howl', sub: 'Sketch to screen · AI & 3D' },
+  { id: 'Osi_cPTvmZk', title: 'Hogwarts Legacy, Ep. 2', sub: 'Gameplay episode' },
+];
+let nowShowing = CINEMA_VIDEO_ID;
+let autoplayNext = false;      // only a film the visitor picked starts by itself
 
 const loaderEl = document.getElementById('loader');
 const barEl = document.querySelector('#bar i');
@@ -144,14 +175,17 @@ controls.minDistance = 1; controls.maxDistance = 90;
 /* The export carries no lights (the Blender scene uses many), so the house is
    lit here. Emissive materials — chandelier flames, stained glass, marquee —
    do come through and carry much of the character. */
-scene.add(new THREE.HemisphereLight(0xffd8a8, 0x1a1208, 0.45));
+const hemi = new THREE.HemisphereLight(0xffd8a8, 0x1a1208, 0.45);
+scene.add(hemi);
 scene.add(new THREE.AmbientLight(0xffffff, 0.10));
 const key = new THREE.DirectionalLight(0xfff0d0, 1.1);
 key.position.set(-8, 26, 18); scene.add(key);
 // warm pools roughly under the four chandeliers (Blender Z-up -> glTF Y-up)
+const houseLights = [];
 for (const z of [26, 20, 14, 8]) {
   const l = new THREE.PointLight(0xffb066, 40, 42, 2);
   l.position.set(0, 15.5, z); scene.add(l);
+  houseLights.push(l);
 }
 const stage = new THREE.SpotLight(0xfff2dc, 260, 60, Math.PI/7, 0.45, 2);
 stage.position.set(0, 15, 3); stage.target.position.set(0, 2, -6);
@@ -231,11 +265,10 @@ function mountVideo() {
   el.style.width = '1920px';
   el.style.height = '1080px';
   el.style.border = '0';
-  el.allow = 'accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+  el.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
   el.allowFullscreen = true;
   el.title = 'Now showing in the Spectral Grand Theatre';
-  el.src = `https://www.youtube-nocookie.com/embed/${CINEMA_VIDEO_ID}` +
-    '?rel=0&playsinline=1&iv_load_policy=3&cc_load_policy=0';
+  el.src = filmSrc();
   videoFrame = el;
 
   videoObj = new CSS3DObject(el);
@@ -246,6 +279,13 @@ function mountVideo() {
   screenMat = screenObj.material;
   screenObj.material = screenMatHole;
   screenObj.renderOrder = -1;
+}
+
+function filmSrc() {
+  const auto = autoplayNext ? '&autoplay=1' : '';
+  autoplayNext = false;
+  return `https://www.youtube-nocookie.com/embed/${nowShowing}` +
+    '?rel=0&playsinline=1&iv_load_policy=3&cc_load_policy=0' + auto;
 }
 
 function positionVideo() {
@@ -312,19 +352,45 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (ray.intersectObject(screenObj, false).length) setWatching(true);
 });
 
-function applyMode(name, btn) {
-  const m = MODES[name];
+/* Mode changes play out: the drapes draw and the screen flies in or out over
+   a couple of seconds, the way a real house changes over, instead of jumping.
+   The film goes up only once the screen has landed, and comes off the moment
+   it starts to rise, so it is never seen sliding. The opening mode is applied
+   at once, so the first view is unchanged. */
+let modeName = null, change = null;
+const gatherNow = () => (drapes[0] && drapes[0].morphTargetInfluences?.[0]) ?? 0;
+function setRig(gather, screenY) {
   drapes.forEach(d => {
     if (d.morphTargetInfluences && d.morphTargetInfluences.length)
-      d.morphTargetInfluences[0] = m.gather;
+      d.morphTargetInfluences[0] = gather;
   });
-  if (screenObj && screenUpY !== null)
-    screenObj.position.y = m.screenDown ? screenUpY - 9.6 : screenUpY;
+  if (screenObj && screenY !== null) screenObj.position.y = screenY;
+}
+function stepChange(dt) {
+  if (!change) return;
+  change.t = Math.min(1, change.t + dt / change.dur);
+  const k = change.t < 0.5 ? 2 * change.t * change.t : 1 - Math.pow(-2 * change.t + 2, 2) / 2;
+  setRig(change.g0 + (change.g1 - change.g0) * k,
+         change.y0 === null ? null : change.y0 + (change.y1 - change.y0) * k);
+  if (change.t >= 1) { const done = change.done; change = null; if (done) done(); }
+}
+
+function applyMode(name, btn, instant) {
+  const m = MODES[name];
+  modeName = name;
+  const y1 = screenObj && screenUpY !== null ? (m.screenDown ? screenUpY - 9.6 : screenUpY) : null;
   /* Not in VR: CSS3D is DOM, and the DOM is not composited into an immersive
      session — the screen would be a hole onto nothing. xr.presenting is
      re-checked in the render loop, which is what covers entering VR while
      already in Cinema mode. */
-  if (m.screenDown && !xr.presenting) mountVideo(); else unmountVideo();
+  const landed = () => { if (m.screenDown && !xr.presenting) mountVideo(); };
+  if (!m.screenDown) unmountVideo();
+  if (instant || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    change = null; setRig(m.gather, y1); landed();
+  } else {
+    change = { t: 0, dur: 2.2, g0: gatherNow(), g1: m.gather,
+               y0: screenObj ? screenObj.position.y : null, y1, done: landed };
+  }
   modesEl.querySelectorAll('button').forEach(b =>
     b.setAttribute('aria-current', String(b === btn)));
   // small hook so the mode rig can be inspected/driven from the console
@@ -336,7 +402,75 @@ function applyMode(name, btn) {
     video: () => ({ mounted: !!videoObj, inScene: !!(videoObj && videoObj.parent),
                     attached: !!(videoFrame && videoFrame.parentNode) }),
     setMode: applyMode,
+    play: playFilm,
   };
+}
+
+/* Pick a film from the programme: bring the screen down if it is up, put the
+   film on it, and take the best seat. The pick is a click in this page, so
+   the browser lets the film start with sound (autoplay is allowed for it). */
+function playFilm(id) {
+  nowShowing = id;
+  autoplayNext = true;
+  if (programme) programme.setOpen(false);     // out of the picture's way
+  const cinemaBtn = [...modesEl.querySelectorAll('button')].find(b => b.textContent === 'Cinema');
+  if (modeName !== 'Cinema') {
+    applyMode('Cinema', cinemaBtn);
+    const done = change && change.done;
+    if (change) change.done = () => { if (done) done(); setWatching(true); };
+    else setWatching(true);
+  } else if (videoFrame) {
+    videoFrame.src = filmSrc();
+    setWatching(true);
+  } else {
+    // Screen is still on its way down: the landing mounts the new film.
+    const done = change && change.done;
+    if (change) change.done = () => { if (done) done(); setWatching(true); };
+  }
+  markShowing();
+}
+let programme = null;
+function markShowing() {
+  if (!programme) return;
+  PROGRAMME.forEach((f, i) => programme.setSub(i, f.id === nowShowing ? '▶ On the screen' : f.sub));
+}
+
+/* House lights. Up for the stage, down for the cinema, and lower still while
+   someone is watching; the chandelier candles flicker throughout. Eased, so
+   the room fades rather than switches. */
+const houseBase = houseLights.map(l => l.intensity);
+const hemiBase = hemi.intensity, stageBase = stage.intensity;
+let houseLevel = 1, life = 0, flames = [];
+function stepHouse(dt) {
+  life += dt;
+  const watching = document.body.classList.contains('watching');
+  const want = modeName === 'Cinema' ? (watching ? 0.3 : 0.6) : 1;
+  houseLevel += (want - houseLevel) * Math.min(1, dt * 1.6);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  houseLights.forEach((l, i) => {
+    const f = still ? 1 : 1 + 0.06 * Math.sin(life * 11.3 + i * 2.1) + 0.04 * Math.sin(life * 17.9 + i);
+    l.intensity = houseBase[i] * houseLevel * f;
+  });
+  hemi.intensity = hemiBase * (0.45 + 0.55 * houseLevel);
+  stage.intensity = stageBase * (0.25 + 0.75 * houseLevel);
+  if (!still) flames.forEach((fl, i) => {
+    fl.m.emissiveIntensity = fl.base * (1 + 0.08 * Math.sin(life * 13.1 + i * 1.9) + 0.05 * Math.sin(life * 7.3 + i));
+  });
+}
+
+/* The cue under the picture, projected from the bottom edge of the aperture.
+   Shown only in Cinema with the film up and nobody watching yet. */
+const cueEl = document.getElementById('screen-cue');
+const cuePt = new THREE.Vector3();
+function placeCue() {
+  const show = !!videoObj && !document.body.classList.contains('watching') && !xr.presenting;
+  cueEl.classList.toggle('on', show);
+  if (!show) return;
+  cuePt.set(APERTURE.cx, APERTURE.cy - APERTURE.h / 2 - 0.35, screenObj.geometry.boundingBox.max.z + 0.05);
+  cuePt.project(camera);
+  if (cuePt.z > 1) { cueEl.classList.remove('on'); return; }
+  cueEl.style.left = ((cuePt.x * 0.5 + 0.5) * innerWidth) + 'px';
+  cueEl.style.top = ((-cuePt.y * 0.5 + 0.5) * innerHeight) + 'px';
 }
 
 gltfLoader.load('./theatre-web.glb',
@@ -353,6 +487,10 @@ gltfLoader.load('./theatre-web.glb',
       if (!o.isMesh) return;
       if (/SGT_Drape_[LR]/.test(o.name)) drapes.push(o);
       if (/SGT_CinemaScreen/.test(o.name)) screenObj = o;
+      if (/SGT_Chandelier_Flames/.test(o.name)) {
+        o.material = o.material.clone();
+        flames.push({ m: o.material, base: o.material.emissiveIntensity ?? 1 });
+      }
     });
     if (screenObj) {
       screenUpY = screenObj.position.y;
@@ -380,9 +518,20 @@ gltfLoader.load('./theatre-web.glb',
       b.type = 'button'; b.textContent = name;
       b.addEventListener('click', () => applyMode(name, b));
       modesEl.appendChild(b);
-      if (name === DEFAULT_MODE) applyMode(name, b);
+      if (name === DEFAULT_MODE) applyMode(name, b, true);
     });
     modesEl.hidden = false;
+
+    if (screenObj) {
+      programme = createHotspots({
+        camera, renderer, root: gltf.scene, pins: false,
+        title: 'Now showing',
+        hint: 'Pick a film to watch it on the big screen.',
+        targets: PROGRAMME.map(f => ({ label: f.title, sub: f.sub, live: true,
+                                       meshes: [screenObj], open: () => playFilm(f.id) })),
+      });
+      markShowing();
+    }
 
     const cams = [];
     gltf.scene.traverse(o => { if (o.isCamera) cams.push(o); });
@@ -433,7 +582,10 @@ addEventListener('resize', () => {
   css3d.setSize(innerWidth, innerHeight);
 });
 renderer.setAnimationLoop(() => {
-  if (mixer) mixer.update(clock.getDelta());
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (mixer) mixer.update(dt);
+  stepChange(dt);
+  stepHouse(dt);
   // Catches entering VR while the screen is already showing a video.
   if (xr.presenting && videoObj) unmountVideo();
   /* Skipped while presenting: OrbitControls writes camera.position/quaternion,
@@ -447,6 +599,7 @@ renderer.setAnimationLoop(() => {
   xr.update();
   renderer.render(scene, camera);
   if (videoObj) css3d.render(scene, camera);
+  placeCue();
 });
 </script>
 
