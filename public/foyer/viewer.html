@@ -466,17 +466,65 @@ function sealWindowWell(root) {
   }
 }
 
+/* Open rooms where the visitor can see them. The Blender file put the Music
+   Sandbox (P01) and the Theatre (P02) on the ground floor beside the front
+   door — behind anyone who has just walked in — while the two side-gallery
+   arches in plain view on arrival led to rooms still under construction (the
+   Library, P08, and the Science Lab, P10). Each pair trades places here: every
+   part of a door (arch, trim, plate, orb, sill, the glowing room behind, the
+   under-construction boards, and its NAV_ anchor) moves to the other's slot,
+   scaled to that slot's opening, since the ground-floor arches are a little
+   taller and wider than the gallery ones. The arches face the same wall in
+   each pair, so no turning is needed. */
+const DOOR_SWAPS = [['P01', 'P08'], ['P02', 'P10']];
+function swapDoors(root) {
+  const partsOf = (k) => {
+    const out = [];
+    root.traverse((o) => { if (new RegExp(`^(PRT_${k}_|NAV_${k}$)`).test(o.name)) out.push(o); });
+    return out;
+  };
+  // A slot is the bottom centre of its arch trim, and the trim's height and width.
+  const slotOf = (k) => {
+    const trim = root.getObjectByName(`PRT_${k}_Trim`);
+    if (!trim) return null;
+    const b = new THREE.Box3().setFromObject(trim);
+    const c = b.getCenter(new THREE.Vector3());
+    return { base: new THREE.Vector3(c.x, b.min.y, c.z), h: b.max.y - b.min.y, w: b.max.z - b.min.z };
+  };
+  const moves = [];
+  for (const [a, b] of DOOR_SWAPS) {
+    const sa = slotOf(a), sb = slotOf(b);
+    if (!sa || !sb) { console.warn('foyer: door swap skipped', a, b); continue; }
+    moves.push([partsOf(a), sa, sb], [partsOf(b), sb, sa]);
+  }
+  // Work out every move before making any, so the second door of a pair is
+  // measured where it started.
+  for (const [objs, from, to] of moves) {
+    const m = new THREE.Matrix4().makeTranslation(to.base.x, to.base.y, to.base.z)
+      .multiply(new THREE.Matrix4().makeScale(1, to.h / from.h, to.w / from.w))
+      .multiply(new THREE.Matrix4().makeTranslation(-from.base.x, -from.base.y, -from.base.z));
+    for (const o of objs) {
+      // Into the parent's space, so this holds whatever the parent's transform.
+      const parent = o.parent;
+      parent.updateWorldMatrix(true, false);
+      const local = parent.matrixWorld.clone().invert().multiply(m).multiply(parent.matrixWorld);
+      o.applyMatrix4(local);
+      o.updateMatrixWorld(true);
+    }
+  }
+}
+
 /* Every door, as a list. The arches are the way in, but on a phone the upper
    ones are a fingertip wide and some sit half behind the gallery rails, and a
    visitor who never sweeps the pointer over them does not learn which rooms
    exist. The list names all ten and says where each one is; picking one turns
    to face its arch, lights it, and walks through. It starts folded, so the
    arrival view (matched to the entry film) is untouched. */
-const WHERE = {
-  P01: 'Ground floor · by the front door', P02: 'Ground floor · by the front door',
+const WHERE = {               // where each door stands once DOOR_SWAPS has run
+  P01: 'Left gallery', P02: 'Right gallery',
   P03: 'Ground floor · right', P04: 'Top of the stairs', P05: 'Top of the stairs',
-  P06: 'Top of the stairs', P07: 'Left gallery', P08: 'Left gallery',
-  P09: 'Right gallery', P10: 'Right gallery',
+  P06: 'Top of the stairs', P07: 'Left gallery', P08: 'Ground floor · by the front door',
+  P09: 'Right gallery', P10: 'Ground floor · by the front door',
 };
 let doorList = null, flight = null, life = null;
 function addDoorList(root) {
@@ -532,6 +580,7 @@ gltfLoader.load('/foyer/foyer-web.glb',
                                 margin: 0.5, floorY: 0.6 });
     root = gltf.scene;
 
+    swapDoors(gltf.scene);
     const n = wirePortals(gltf.scene);
     if (!n) console.warn('foyer: no portal arches matched PRT_P##_Room');
 
